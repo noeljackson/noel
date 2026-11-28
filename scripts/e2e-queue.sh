@@ -63,22 +63,22 @@ for mode in default legacy-setting; do
     wait_record user "${initial}"
     send "${first}"
     send 'second-followup'
-    wait_for '❯ second-followup'
+    wait_for '● second-followup'
     # This must arrive inside an automatically dispatched turn, not a new
     # manual submission that accidentally wakes a stranded queue. The batch
     # is one user message: first + separator + second-followup.
     wait_record user "${first}\\n---\\nsecond-followup"
     send 'arrived-during-followup'
-    wait_for '❯ arrived-during-followup'
+    wait_for '● arrived-during-followup'
     tmux send-keys -t "${session}" -l 'unsent draft'
     wait_record assistant '[faux/echo] arrived-during-followup'
     wait_for '│ > unsent draft'
     for _ in $(seq 1 50); do
       capture
-      if ! grep -Fq 'esc to interrupt' "${case_dir}/pane.txt" && ! grep -Fq '❯ ' "${case_dir}/pane.txt"; then break; fi
+      if ! grep -Fq 'esc to interrupt' "${case_dir}/pane.txt" && ! grep -Fq '↑ to edit' "${case_dir}/pane.txt"; then break; fi
       sleep 0.1
     done
-    if grep -Fq 'esc to interrupt' "${case_dir}/pane.txt" || grep -Fq '❯ ' "${case_dir}/pane.txt"; then fail 'completed queue remained pending'; fi
+    if grep -Fq 'esc to interrupt' "${case_dir}/pane.txt" || grep -Fq '↑ to edit' "${case_dir}/pane.txt"; then fail 'completed queue remained pending'; fi
     # Verify batching/exactly-once: queued prose drains as ONE combined
     # user message joined with the steering separator, and the durable
     # queue snapshot ends empty.
@@ -99,7 +99,7 @@ for mode in default legacy-setting; do
     send "${initial}-interrupt"
     wait_record user "${initial}-interrupt"
     send 'after-interruption'
-    wait_for '❯ after-interruption'
+    wait_for '● after-interruption'
     tmux send-keys -t "${session}" C-c
     wait_for 'interrupted'
     sleep 0.2
@@ -120,7 +120,7 @@ for mode in default legacy-setting; do
     send "${initial}-quit"
     wait_record user "${initial}-quit"
     send 'after-quit'
-    wait_for '❯ after-quit'
+    wait_for '● after-quit'
     send '/quit'
     for _ in $(seq 1 50); do
       if snapshot_is '["after-quit"]'; then break; fi

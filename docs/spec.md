@@ -305,7 +305,7 @@ Partials and tool output reach the view from the journal's records as each is sa
 - **Before the terminal:** the TUI holds the session and waits for its first view before it takes the terminal. An unknown session (`unavailable` with `details.missing: "session"` from the server's route) or an invalid id is an error on the plain terminal, exit status 1.
 - **The transcript** is rebuilt from the view's `entries`, as reopening a session rebuilds it from saved messages:
   - a reply's thinking, then its text, then `aborted` for an aborted reply;
-  - a prompt (`queued>` or `steering>` for one placed from the queue);
+  - a prompt placed from the queue shown as the user's own message (a joined burst as one row per text);
   - a tool's result with its call's command or path.
 
   After the entries comes what the run streams in `docs["pi.live"]`: the committed partial's thinking and text, and each running or interrupted tool with its committed output. Each change of the view updates the rows it touches in place (a text that grows is appended to). A streaming reply is therefore one entry that becomes the saved reply. The TUI's own notes stay where they were added: a retry the run waits out, an account failover's switch (`noel.notices`), command output.

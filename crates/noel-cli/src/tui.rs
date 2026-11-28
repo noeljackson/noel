@@ -1913,13 +1913,28 @@ pub(crate) fn draw_todo_panel(
     frame.render_widget(Paragraph::new(lines).block(block), area);
 }
 
-pub(crate) const QUEUE_VISIBLE_ROWS: usize = 4;
+/// The queue's hint rows: a separator and one line. The queued messages
+/// themselves are transcript rows now (one user row each, above the run's),
+/// so the panel under the transcript says only what can be done with them.
+pub(crate) const QUEUE_HINT_ROWS: u16 = 2;
 
 pub(crate) fn queue_panel_height(app: &TuiApp) -> u16 {
-    if app.queued_messages.is_empty() {
-        0
+    u16::from(!app.queued_messages.is_empty()) * QUEUE_HINT_ROWS
+}
+
+pub(crate) fn queue_hint(app: &TuiApp) -> &'static str {
+    if app.turn_running {
+        if app.turn_saw_tools {
+            "↑ to edit · ctrl+s steers at the next boundary"
+        } else {
+            // A prose-only response has no tool-call round boundary to
+            // inject into: steering lands after this response finishes.
+            "↑ to edit · ctrl+s sends after this response"
+        }
     } else {
-        (app.queued_messages.len().min(QUEUE_VISIBLE_ROWS) + 2) as u16
+        // Idle: Enter or ctrl+enter sends the pile now, as Durable's
+        // continue, which places what is queued first.
+        "↑ to edit · Enter or ctrl+enter sends now"
     }
 }
 
@@ -1932,43 +1947,16 @@ pub(crate) fn draw_queue_panel(
     if area.height == 0 || app.queued_messages.is_empty() {
         return;
     }
-    let mut lines = vec![Line::from(Span::styled(
-        "─".repeat(area.width as usize),
-        palette.secondary().fg(palette.border),
-    ))];
-    let visible_rows = QUEUE_VISIBLE_ROWS.min(area.height.saturating_sub(2) as usize);
-    let overflow = app.queued_messages.len().saturating_sub(visible_rows);
-    for message in app.queued_messages.iter().skip(overflow) {
-        let text = single_line(message);
-        lines.push(Line::from(vec![
-            Span::styled("  ❯ ", Style::default().fg(palette.accent)),
-            Span::styled(
-                truncate_width(&text, area.width.saturating_sub(4) as usize),
-                Style::default().fg(palette.foreground),
-            ),
-        ]));
-    }
-    let hint = if app.turn_running {
-        if app.turn_saw_tools {
-            "↑ to edit · ctrl+s to steer at next boundary"
-        } else {
-            // A prose-only response has no tool-call round boundary to inject
-            // into: steering is delivered only after this response finishes.
-            "↑ to edit · ctrl+s queues after this response"
-        }
-    } else {
-        // Idle: Enter or ctrl+enter sends the pile now, as Durable's
-        // continue, which places what is queued first.
-        "↑ to edit · ctrl+enter or Enter sends now"
-    };
-    lines.push(Line::from(Span::styled(
-        if overflow > 0 {
-            format!("  … +{overflow} more · {hint}")
-        } else {
-            format!("  {hint}")
-        },
-        palette.secondary(),
-    )));
+    let lines = vec![
+        Line::from(Span::styled(
+            "─".repeat(area.width as usize),
+            palette.secondary().fg(palette.border),
+        )),
+        Line::from(Span::styled(
+            format!("  {}", queue_hint(app)),
+            palette.secondary(),
+        )),
+    ];
     let lines = lines
         .into_iter()
         .map(|line| clip_line_width(line, area.width as usize))
@@ -2787,6 +2775,10 @@ pub(crate) fn clip_width(text: &str, width: usize) -> String {
         .collect()
 }
 
+/// Kept for the tests that pin its grapheme handling; the queue's message
+/// rows are transcript rows now, so nothing in the production draw calls
+/// this.
+#[cfg(test)]
 pub(crate) fn truncate_width(text: &str, width: usize) -> String {
     if text.width() <= width {
         return text.to_string();

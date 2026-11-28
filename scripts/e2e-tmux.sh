@@ -188,10 +188,21 @@ wait_cursor() {
 }
 
 # The pane's shell prints this marker after noel on its command line, so the
-# pane is read only once noel has written its transcript and gone.
+# pane is read only once noel has written its transcript and gone. The
+# transcript dump's last row can wrap the marker mid-word on a narrow pane
+# (`noel-exit` then `ed`), so the wait accepts both forms.
 quit_noel() {
   type_line "/quit"
-  wait_for "noel-exited"
+  for _ in $(seq 1 600); do
+    capture
+    if grep -Fq 'noel-exited' "${work_dir}/wait-pane.txt" \
+      || { grep -Eq 'noel-exit$' "${work_dir}/wait-pane.txt" \
+           && grep -Eq '^ed' "${work_dir}/wait-pane.txt"; }; then
+      return
+    fi
+    sleep 0.05
+  done
+  fail "the TUI did not exit"
 }
 
 # The main test process unsets NO_COLOR inherited from a shared tmux server.
@@ -524,7 +535,9 @@ require_output "e2e-ok"
 require_output "reloaded"
 require_output "queued: 1"
 require_output "[faux/echo] after reload"
-require_output "queued> queued followup"
+# A queued message renders as the user's own transcript row, with no
+# `queued>` prefix, and the model answers it once it is placed.
+require_output "user> queued followup"
 require_output "[faux/echo] queued followup"
 # Empty-queue text differs by path (mid-turn lists in-memory follow-ups,
 # idle lists the durable session queue); either proves the queue drained.
@@ -823,18 +836,20 @@ for expected in "│ > draft while streaming" "│   shift enter streaming secon
     exit 1
   fi
 done
-if grep -Fq "❯ draft while streaming" "${work_dir}/stream-newline-pane.txt"; then
+if grep -Fq "  ❯ " "${work_dir}/stream-newline-pane.txt"; then
   echo "Shift+Enter during streaming queued the draft" >&2
   exit 1
 fi
 tmux send-keys -t "${stream_session}" Enter
+# A queued draft shows as the user's own transcript row (the `● ` bullet
+# prefix, like any user message) with the queue hint under the transcript.
 for _ in $(seq 1 40); do
-  tmux capture-pane -t "${stream_session}" -p > "${work_dir}/stream-queue-visible.txt"
-  if grep -Fq "❯ draft while streaming" "${work_dir}/stream-queue-visible.txt"; then break; fi
+  tmux capture-pane -t "${stream_session}" -p -S -2000 > "${work_dir}/stream-queue-visible.txt"
+  if grep -Fq "● draft while streaming" "${work_dir}/stream-queue-visible.txt"; then break; fi
   sleep 0.1
 done
-if ! grep -Fq "❯ draft while streaming" "${work_dir}/stream-queue-visible.txt" \
-  || ! grep -Fq "ctrl+s queues after this response" "${work_dir}/stream-queue-visible.txt" \
+if ! grep -Fq "● draft while streaming" "${work_dir}/stream-queue-visible.txt" \
+  || ! grep -Fq "ctrl+s sends after this response" "${work_dir}/stream-queue-visible.txt" \
   || ! grep -Fq "╭" "${work_dir}/stream-queue-visible.txt"; then
   cat "${work_dir}/stream-queue-visible.txt" >&2
   echo "queued draft pane did not render while streaming" >&2
@@ -875,10 +890,13 @@ stream_turn
 tmux send-keys -t "${stream_session}" -l "steer mid turn"
 tmux send-keys -t "${stream_session}" C-s
 stream_steered=""
+stream_steer_count=0
 for _ in $(seq 1 100); do
   sleep 0.1
   tmux capture-pane -t "${stream_session}" -p -S -2000 > "${work_dir}/stream-steer-pane.txt"
-  if grep -Fq "steering> steer mid turn" "${work_dir}/stream-steer-pane.txt" \
+  # The steer shows once, as the user's own message: never twice.
+  stream_steer_count="$(grep -Fc "● steer mid turn" "${work_dir}/stream-steer-pane.txt" || true)"
+  if [ "${stream_steer_count}" = 1 ] \
     && grep -Fq "[faux/echo] steer mid turn" "${work_dir}/stream-steer-pane.txt"; then
     stream_steered=1
     break
@@ -1141,7 +1159,7 @@ tmux send-keys -t "${modern_session}" \
   "cd '${cwd_dir}' && env -u NO_COLOR NOEL_DIR='${agent_dir}' '${cargo_bin}' run -q --manifest-path '${repo_root}/Cargo.toml' -p noel-cli -- --session '${modern_log}' --session-dir '${session_dir}' --model faux/echo --offline" Enter
 session="${modern_session}"
 wait_for "│ >"
-modern_capture() { tmux capture-pane -t "${modern_session}" -p > "${work_dir}/modern-pane.txt"; }
+modern_capture() { tmux capture-pane -t "${modern_session}" -p -S -2000 > "${work_dir}/modern-pane.txt"; }
 modern_require() {
   if ! grep -Fq "$1" "${work_dir}/modern-pane.txt"; then
     cat "${work_dir}/modern-pane.txt" >&2
@@ -1150,7 +1168,7 @@ modern_require() {
   fi
 }
 modern_capture
-for marker in "  Todo" "╭" "│ >" "╰" "↑ to edit · ctrl+enter or Enter sends now" "reason-first" "4 more lines, ctrl+o to expand" "Used Read" "fixture.rs" "… output-last" "7 more lines" "done-recent" "active-task" "+3 more (3 done)" "❯ recall queued fixture"; do modern_require "${marker}"; done
+for marker in "  Todo" "╭" "│ >" "╰" "↑ to edit · Enter or ctrl+enter sends now" "reason-first" "4 more lines, ctrl+o to expand" "Used Read" "fixture.rs" "… output-last" "7 more lines" "done-recent" "active-task" "+3 more (3 done)" "● recall queued fixture"; do modern_require "${marker}"; done
 if grep -Eq 'reason-last|output-first|output-seventh|done-oldest' "${work_dir}/modern-pane.txt"; then
   cat "${work_dir}/modern-pane.txt" >&2
   echo "collapsed previews/tasks leaked hidden rows" >&2
@@ -1163,10 +1181,10 @@ for marker in "reason-last" "output-first" "output-last" "done-oldest" "ctrl+t t
 # Resize with both task and queue panels visible. The hint describes rows
 # actually hidden by the shorter viewport, not only the collapsed limit.
 tmux send-keys -t "${modern_session}" C-o C-t
-tmux resize-window -t "${modern_session}" -x 72 -y 18
-wait_for "+6 more (3 pending, 3 done)"
+tmux resize-window -t "${modern_session}" -x 72 -y 14
+wait_for "+7 more (3 pending, 4 done)"
 modern_capture
-for marker in "Todo" "+6 more (3 pending, 3 done)" "active-task" "❯ recall queued fixture" "│ >" "╭" "╰"; do modern_require "${marker}"; done
+for marker in "Todo" "+7 more (3 pending, 4 done)" "● recall queued fixture" "│ >" "╭" "╰"; do modern_require "${marker}"; done
 tmux resize-window -t "${modern_session}" -x 100 -y 40
 # A resize and a key that reach the TUI together can leave the key unread
 # until more input arrives, so Up is sent once the taller frame is drawn.
@@ -1175,7 +1193,7 @@ tmux send-keys -t "${modern_session}" Up
 wait_for "│ > recall queued fixture"
 modern_capture
 modern_require "│ > recall queued fixture"
-if grep -Fq "❯ recall queued fixture" "${work_dir}/modern-pane.txt"; then
+if grep -Fq "● recall queued fixture" "${work_dir}/modern-pane.txt"; then
   echo "recalled queue message was not removed from pane" >&2
   exit 1
 fi

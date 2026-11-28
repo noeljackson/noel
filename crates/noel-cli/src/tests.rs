@@ -2732,8 +2732,8 @@ fn transcript_render_keeps_latest_entry_after_wrapped_history() {
             text: "stream".repeat(120),
         },
         TuiEntry {
-            kind: TuiEntryKind::System,
-            text: "queued> draft while streaming".to_string(),
+            kind: TuiEntryKind::User,
+            text: "draft while streaming".to_string(),
         },
         TuiEntry {
             kind: TuiEntryKind::Assistant,
@@ -4154,14 +4154,16 @@ fn tool_label_styles_are_segmented_and_previews_keep_final_output_line() {
 }
 
 #[test]
-fn queue_pane_is_bounded_and_keeps_one_row_per_message() {
+fn queue_pane_is_one_hint_row_and_its_height_bounded() {
     use ratatui::backend::TestBackend;
     let app = TuiApp {
         queued_messages: vec!["queued\nmessage".into(); 7],
         turn_running: true,
         ..Default::default()
     };
-    assert_eq!(queue_panel_height(&app), 6);
+    // The messages are transcript rows; the panel is a separator and the
+    // hint, whatever is queued.
+    assert_eq!(queue_panel_height(&app), 2);
     let mut terminal = Terminal::new(TestBackend::new(80, 6)).unwrap();
     terminal
         .draw(|frame| draw_queue_panel(frame, frame.area(), &app, &ThemePalette::default()))
@@ -4172,9 +4174,9 @@ fn queue_pane_is_bounded_and_keeps_one_row_per_message() {
         .iter()
         .map(|cell| cell.symbol())
         .collect::<String>();
-    assert_eq!(text.matches("queued message").count(), 4);
-    assert!(text.contains("+3 more"));
+    assert_eq!(text.matches("queued message").count(), 0);
     assert!(text.contains("ctrl+s"));
+    assert_eq!(queue_panel_height(&TuiApp::default()), 0);
 }
 
 #[test]
@@ -4200,10 +4202,27 @@ fn queue_hint_distinguishes_prose_only_turns_from_tool_rounds() {
             .collect::<String>()
     };
     // With tool rounds in the turn, steering lands at the next boundary.
-    assert!(render(true).contains("ctrl+s to steer at next boundary"));
+    assert!(render(true).contains("ctrl+s steers at the next boundary"));
     // A prose-only response has no boundary: promise post-response
     // delivery instead.
-    assert!(render(false).contains("ctrl+s queues after this response"));
+    assert!(render(false).contains("ctrl+s sends after this response"));
+    // Idle: the pile sends now.
+    let app = TuiApp {
+        queued_messages: vec!["queued".into()],
+        ..Default::default()
+    };
+    let mut terminal = Terminal::new(TestBackend::new(80, 6)).unwrap();
+    terminal
+        .draw(|frame| draw_queue_panel(frame, frame.area(), &app, &ThemePalette::default()))
+        .unwrap();
+    let text = terminal
+        .backend()
+        .buffer()
+        .content
+        .iter()
+        .map(|cell| cell.symbol())
+        .collect::<String>();
+    assert!(text.contains("Enter or ctrl+enter sends now"));
 }
 
 #[test]
@@ -4242,14 +4261,13 @@ fn harness_frame_matches_todo_queue_and_boxed_prompt_example() {
         "  ○ task 4".into(),
         "  … +1 more (1 pending) · ctrl+t to expand".into(),
         "─".repeat(80),
-        "  ❯ make the harness standard".into(),
-        "  ↑ to edit · ctrl+s to steer at next boundary".into(),
+        "  ↑ to edit · ctrl+s steers at the next boundary".into(),
         format!("╭{}╮", "─".repeat(78)),
         format!("│ > {}│", " ".repeat(75)),
         format!("╰{}╯", "─".repeat(78)),
     ];
     assert_eq!(
-        rows[15..29]
+        rows[16..29]
             .iter()
             .map(|row| row.trim_end())
             .collect::<Vec<_>>(),
@@ -4266,6 +4284,45 @@ fn harness_frame_matches_todo_queue_and_boxed_prompt_example() {
     let rows = buffer_rows(terminal.backend().buffer());
     assert!(rows[..26].iter().all(|row| row.trim().is_empty()));
     assert!(rows[27].starts_with("│ > "));
+}
+
+#[test]
+fn a_short_frame_with_the_queue_hint_hides_todo_rows_it_cannot_show() {
+    use ratatui::backend::TestBackend;
+    let config = minimal_test_config();
+    // The e2e harness fixture's todos, collapsed, with the queue hint: a
+    // short frame hides rows and the panel names them.
+    let app = TuiApp {
+        todos: vec![
+            ("done-oldest", TodoStatus::Completed),
+            ("done-older", TodoStatus::Completed),
+            ("done-old", TodoStatus::Completed),
+            ("done-recent", TodoStatus::Completed),
+            ("active-task", TodoStatus::InProgress),
+            ("pending-one", TodoStatus::Pending),
+            ("pending-two", TodoStatus::Pending),
+            ("pending-three", TodoStatus::Pending),
+        ]
+        .into_iter()
+        .map(|(content, status)| TodoItem {
+            content: content.into(),
+            status,
+        })
+        .collect(),
+        queued_messages: vec!["pending".into()],
+        ..Default::default()
+    };
+    // The queue hint takes two rows (main's message panel took three), so
+    // one more todo row fits: at 14 rows the panel hides seven, naming
+    // exactly what is hidden.
+    let mut terminal = Terminal::new(TestBackend::new(72, 14)).unwrap();
+    terminal
+        .draw(|frame| draw_tui(frame, &app, &config))
+        .unwrap();
+    let text = buffer_rows(terminal.backend().buffer()).join("\n");
+    assert!(text.contains("● active-task"));
+    assert!(text.contains("… +7 more (3 pending, 4 done) · ctrl+t to expand"));
+    assert!(text.contains("↑ to edit · Enter or ctrl+enter sends now"));
 }
 
 #[test]
@@ -4303,30 +4360,21 @@ fn height_limited_todos_report_actual_hidden_counts_and_keep_active_task() {
 }
 
 #[test]
-fn queue_overflow_shows_newest_editable_message_and_cell_width_truncation() {
+fn queue_hint_clips_to_cell_width() {
     use ratatui::backend::TestBackend;
-    let mut app = TuiApp {
-        queued_messages: (0..7).map(|index| format!("queued {index}")).collect(),
+    let app = TuiApp {
+        queued_messages: vec!["界界界界界界界界界界".into()],
+        turn_running: true,
         ..Default::default()
     };
-    let mut terminal = Terminal::new(TestBackend::new(80, 4)).unwrap();
-    terminal
-        .draw(|frame| draw_queue_panel(frame, frame.area(), &app, &ThemePalette::default()))
-        .unwrap();
-    let text = buffer_rows(terminal.backend().buffer()).join("\n");
-    assert!(text.contains("❯ queued 5"));
-    assert!(text.contains("❯ queued 6"));
-    assert!(!text.contains("queued 4"));
-    assert!(text.contains("+5 more · ↑ to edit · ctrl+enter or Enter sends now"));
-    app.queued_messages = vec!["界界界界界界界界界界".into()];
     let mut terminal = Terminal::new(TestBackend::new(16, 3)).unwrap();
     terminal
         .draw(|frame| draw_queue_panel(frame, frame.area(), &app, &ThemePalette::default()))
         .unwrap();
-    assert_eq!(
-        buffer_rows(terminal.backend().buffer())[1].trim_end(),
-        "  ❯ 界界界界界…"
-    );
+    // The hint clips to the width; no message text is in the panel.
+    assert!(!buffer_rows(terminal.backend().buffer())
+        .join("\n")
+        .contains("界"));
     assert_eq!(truncate_width("e\u{301}xy", 2), "e\u{301}…");
 }
 

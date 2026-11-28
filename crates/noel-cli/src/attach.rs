@@ -1389,7 +1389,7 @@ impl Remote {
                 // so a pile the user queued lands at the next boundary,
                 // not after the run answers.
                 if steer {
-                    self.promote_queue(app);
+                    self.promote_queue();
                 }
             } else if !app.queued_messages.is_empty() {
                 // Idle with a queue: Enter, ctrl+enter or the steer key
@@ -1430,8 +1430,10 @@ impl Remote {
     /// Re-submits every queued follow-up as a steer, in order, so the run
     /// takes them at its next boundary instead of after it answers: the
     /// steer key's promotion of the queue (docs/commands.md). One that was
-    /// placed into the run meanwhile is left as it is, not duplicated.
-    fn promote_queue(&mut self, app: &mut TuiApp) {
+    /// placed into the run meanwhile is left as it is, not duplicated. The
+    /// queue's rows already show each message; the promotion changes where
+    /// the run takes them from, not what the user said, so it adds no row.
+    fn promote_queue(&mut self) {
         let pending = inbox(&self.view)
             .into_iter()
             .filter(|(id, _, _)| !self.withdrawing.contains(id))
@@ -1441,9 +1443,8 @@ impl Remote {
         if pending.is_empty() {
             return;
         }
-        for (id, text) in &pending {
+        for (id, _) in &pending {
             self.withdrawing.push(id.clone());
-            app.push(TuiEntryKind::System, format!("steering> {text}"));
         }
         let pending_id = self.pend();
         let (client, session, sender) = (
@@ -2462,6 +2463,9 @@ enum Source {
     Text,
     /// A tool the active run runs, or a retry it waits out.
     Tool,
+    /// A queued message not placed into the run yet: the user's row in
+    /// waiting, settled by the entry that places it.
+    Queued,
 }
 
 /// One entry of the TUI's transcript as the view gives it.
@@ -2535,20 +2539,15 @@ fn entry_rows(entries: &[Value], index: usize) -> Vec<Row> {
                 );
             }
         }
-        // Placed from the queue: each queued text as the in-process TUI
-        // shows it.
+        // Placed from the queue: each queued text as the user's own
+        // message, as it reads in the conversation. A burst placed as one
+        // message splits back into its texts, each its own row.
         "user" if record["data"]["queued"].is_string() => {
-            // As locally: steering is a system row, a follow-up a prompt.
-            let (prefix, kind) = if record["data"]["queued"] == "steer" {
-                ("steering>", TuiEntryKind::System)
-            } else {
-                ("queued>", TuiEntryKind::User)
-            };
             for text in blocks(entry, "text").split(noel_core::STEERING_JOIN) {
                 add(
                     &mut rows,
-                    kind.clone(),
-                    format!("{prefix} {text}"),
+                    TuiEntryKind::User,
+                    text.to_owned(),
                     Source::Entry,
                 );
             }
@@ -2611,7 +2610,7 @@ fn entry_rows(entries: &[Value], index: usize) -> Vec<Row> {
 /// What the active run streams (`pi.live`): its reply's thinking and text
 /// so far, a retry it waits out, and each tool that runs with its output,
 /// as the local TUI shows them during a turn.
-fn live_rows(live: &Value, entries: &[Value]) -> Vec<Row> {
+fn live_rows(live: &Value, waiting: &[String], entries: &[Value]) -> Vec<Row> {
     let mut rows = Vec::new();
     let generation = &live["generation"];
     let message = &generation["message"];
@@ -2627,6 +2626,14 @@ fn live_rows(live: &Value, entries: &[Value]) -> Vec<Row> {
         blocks(message, "text"),
         Source::Text,
     );
+    // What is queued is the user's message in waiting: it shows as the
+    // user's own row above the run's rows, where the run places it, and
+    // settles there once the entry arrives.
+    for text in waiting {
+        if !text.trim().is_empty() {
+            add(&mut rows, TuiEntryKind::User, text.clone(), Source::Queued);
+        }
+    }
     for tool in live["tools"].as_array().into_iter().flatten() {
         let verb = match tool["status"].as_str() {
             Some("running") => "running",
@@ -2648,6 +2655,25 @@ fn live_rows(live: &Value, entries: &[Value]) -> Vec<Row> {
         );
     }
     rows
+}
+
+/// The texts of the queue-placed user entries at the end of the history,
+/// split back into the queued texts they joined: what has settled into
+/// transcript rows already.
+fn placed_entry_texts(entries: &[Value]) -> Vec<String> {
+    entries
+        .iter()
+        .rev()
+        .take_while(|entry| {
+            message_of(entry)["role"] == "user" && entry["data"]["queued"].is_string()
+        })
+        .map(|entry| blocks(message_of(entry), "text"))
+        .flat_map(|text| {
+            text.split(noel_core::STEERING_JOIN)
+                .map(str::to_owned)
+                .collect::<Vec<_>>()
+        })
+        .collect()
 }
 
 /// What the local TUI shows of call `id` (a command, a path), from the
@@ -2686,6 +2712,11 @@ struct Transcript {
     committed: usize,
     /// Entries before this one are not shown (`/clear`).
     hidden: usize,
+    /// The queued submissions' texts by id, kept until the entry that
+    /// placed them shows: the inbox drops an item at placement, and the
+    /// entry can lag it by an update, so a row must not blink out for
+    /// that gap.
+    queued: std::collections::BTreeMap<String, String>,
 }
 
 impl Transcript {
@@ -2707,7 +2738,47 @@ impl Transcript {
             }
         }
         self.committed = from + fresh.len();
-        fresh.extend(live_rows(&view["docs"]["pi.live"], entries));
+        // The queued rows are the user's messages in waiting: what the inbox
+        // still lists, plus what the run placed whose entry has not shown
+        // yet (the inbox drops an item at placement; the entry can lag it
+        // by an update, and a row must not blink out for that gap).
+        for item in view["docs"]["pi.inbox"]["items"]
+            .as_array()
+            .into_iter()
+            .flatten()
+        {
+            if let (Some(id), Some(text)) = (item["id"].as_str(), item["content"].as_str()) {
+                self.queued.insert(id.to_owned(), text.to_owned());
+            }
+        }
+        let placed = view["docs"]["pi.live"]["run"]["inputs"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .map(str::to_owned)
+            .collect::<Vec<_>>();
+        let settled = placed_entry_texts(entries);
+        let listed = view["docs"]["pi.inbox"]["items"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|item| item["id"].as_str().map(str::to_owned))
+            .collect::<Vec<_>>();
+        let ids = self.queued.keys().cloned().collect::<Vec<_>>();
+        let mut waiting = Vec::new();
+        for id in ids {
+            let text = self.queued.get(&id).cloned().unwrap_or_default();
+            let placed = placed.contains(&id);
+            let shown = placed && settled.contains(&text);
+            let listed = listed.contains(&id);
+            if shown || (!placed && !listed) {
+                self.queued.remove(&id);
+            } else {
+                waiting.push(text);
+            }
+        }
+        fresh.extend(live_rows(&view["docs"]["pi.live"], &waiting, entries));
 
         let old = self.rows.split_off(from);
         let kept = fresh.len();
@@ -2749,7 +2820,7 @@ impl Transcript {
                 Source::Thinking => app.live_thinking_index = Some(*index),
                 Source::Text => app.live_entry_index = Some(*index),
                 Source::Tool => app.live_tool_indices.push(*index),
-                Source::Entry => {}
+                Source::Entry | Source::Queued => {}
             }
         }
         gone
@@ -2883,6 +2954,26 @@ mod tests {
                 (TuiEntryKind::Tool, "failed read\n\nmissing".to_owned()),
             ]
         );
+        // Placed from the queue, steer or follow-up: the user's own
+        // message, one row per text of a joined burst, no prefix.
+        for mode in ["steer", "followUp"] {
+            let entries = [json!({
+                "role": "user",
+                "content": [{"type": "text", "text": "go faster\n---\nthen ls"}],
+                "data": {"queued": mode},
+            })];
+            let rows = entry_rows(&entries, 0)
+                .into_iter()
+                .map(|row| (row.kind, row.text))
+                .collect::<Vec<_>>();
+            assert_eq!(
+                rows,
+                [
+                    (TuiEntryKind::User, "go faster".to_owned()),
+                    (TuiEntryKind::User, "then ls".to_owned()),
+                ]
+            );
+        }
     }
 
     #[test]
@@ -2902,7 +2993,7 @@ mod tests {
                 {"callId": "c2", "name": "read", "status": "pending"},
             ],
         });
-        let rows = live_rows(&live, &entries)
+        let rows = live_rows(&live, &[], &entries)
             .into_iter()
             .map(|row| (row.kind, row.text, row.source))
             .collect::<Vec<_>>();
@@ -2918,7 +3009,167 @@ mod tests {
                 ),
             ]
         );
-        assert_eq!(live_rows(&json!({}), &entries), []);
+        assert_eq!(live_rows(&json!({}), &[], &entries), []);
+    }
+
+    #[test]
+    fn queued_messages_show_as_user_rows_and_settle_once_placed() {
+        // The waiting texts arrive as what the transcript still owes: what
+        // the inbox lists and what was placed but not yet saved as entries.
+        let live = json!({"run": {"runId": "r1", "inputs": ["r1"]}});
+        let waiting = vec!["go faster".to_owned(), "then ls".to_owned()];
+        let rows = live_rows(&live, &waiting, &[])
+            .into_iter()
+            .map(|row| (row.kind, row.text, row.source))
+            .collect::<Vec<_>>();
+        assert_eq!(
+            rows,
+            [
+                (TuiEntryKind::User, "go faster".to_owned(), Source::Queued),
+                (TuiEntryKind::User, "then ls".to_owned(), Source::Queued),
+            ]
+        );
+        // Once the entry shows, the waiting text is not passed here again.
+        let rows = live_rows(&live, &[], &[]);
+        assert_eq!(rows, []);
+    }
+
+    #[test]
+    fn a_compaction_rewrite_keeps_the_tui_notes_between_rows() {
+        let mut app = TuiApp::default();
+        let mut transcript = Transcript::default();
+        let live = |entries: Value, inputs: Value, inbox: Value| {
+            json!({"entries": entries, "docs": {"pi.live": {"run": {"runId": "r1", "inputs": inputs}},
+                     "pi.inbox": inbox}})
+        };
+        let placed = |id: i64, text: &str| {
+            json!({
+                "id": id, "kind": "pi.user", "model": [{
+                    "role": "user", "content": [{"type": "text", "text": text}]
+                }],
+            })
+        };
+        // A user message, a queued row, and the run streaming.
+        transcript.sync(
+            &mut app,
+            &live(
+                json!([placed(1, "hi")]),
+                json!(["r1"]),
+                json!({"items": [{"id": "q1", "mode": "followUp", "content": "queued note"}]}),
+            ),
+            0,
+        );
+        // The run placed it; the note row (a TUI note, e.g. the multiline
+        // hint) sits between the entry rows and the live rows.
+        transcript.sync(
+            &mut app,
+            &live(
+                json!([placed(1, "hi"), placed(2, "queued note")]),
+                json!(["r1", "q1"]),
+                json!({"items": []}),
+            ),
+            1,
+        );
+        app.push(TuiEntryKind::System, "a note");
+        // A compaction rewrites the history: the rows follow, the note stays.
+        let summary = json!({"id": 1, "kind": "pi.compaction", "data": {
+            "reason": "manual", "summary": "s", "omittedMessages": 1, "retainedMessages": 1
+        }, "head": 1});
+        transcript.sync(
+            &mut app,
+            &live(json!([summary]), json!(["r1"]), json!({"items": []})),
+            0,
+        );
+        let shown = shown(&app);
+        assert!(
+            shown.contains(&(TuiEntryKind::System, "a note")),
+            "the note was lost: {shown:?}"
+        );
+    }
+
+    #[test]
+    fn view_rows_never_eat_the_notes_after_a_rewind() {
+        let mut app = TuiApp::default();
+        let mut transcript = Transcript::default();
+        let user = |id: i64, text: &str| {
+            json!({
+                "id": id, "kind": "pi.user", "model": [{
+                    "role": "user", "content": [{"type": "text", "text": text}]
+                }],
+            })
+        };
+        let view = |entries: Value, inbox: Value| json!({"entries": entries, "docs": {"pi.live": {}, "pi.inbox": inbox}});
+        // A run's entries, a queued row beside them, and a note after.
+        let entries = json!([user(1, "hi")]);
+        let inbox = json!({"items": [{"id": "q1", "mode": "followUp", "content": "queued"}]});
+        transcript.sync(&mut app, &view(entries, inbox), 0);
+        app.push(TuiEntryKind::System, "a note after");
+        // The queued message placed and answered; the queued row leaves.
+        let mut entries = json!([user(1, "hi")]);
+        entries.as_array_mut().unwrap().push(user(2, "queued"));
+        entries.as_array_mut().unwrap().push(json!({"id": 3, "kind": "pi.assistant", "model": [{
+            "role": "assistant", "content": [{"type": "text", "text": "done"}], "stopReason": "stop"
+        }]}));
+        transcript.sync(&mut app, &view(entries, json!({"items": []})), 1);
+        let shown = shown(&app);
+        assert!(
+            shown.contains(&(TuiEntryKind::System, "a note after")),
+            "the note was eaten: {shown:?}"
+        );
+        assert!(shown.contains(&(TuiEntryKind::User, "queued")));
+        assert!(shown.contains(&(TuiEntryKind::Assistant, "done")));
+    }
+
+    #[test]
+    fn a_queued_row_settles_into_the_placed_entry_without_duplicating() {
+        let mut app = TuiApp::default();
+        let mut transcript = Transcript::default();
+        let live = |inputs: Value, inbox: Value| {
+            json!({"docs": {"pi.live": {"run": {"runId": "r1", "inputs": inputs}},
+                     "pi.inbox": inbox}})
+        };
+        // Queued while the run works: the user's row shows at once.
+        let inbox = json!({"items": [{"id": "s1", "mode": "steer", "content": "go faster"}]});
+        transcript.sync(&mut app, &live(json!(["r1"]), inbox), 0);
+        assert_eq!(shown(&app), [(TuiEntryKind::User, "go faster")]);
+        // The run placed it: the inbox drops the item, and the entry can
+        // lag an update behind. The row stays; it must not blink out.
+        transcript.sync(
+            &mut app,
+            &live(json!(["r1", "s1"]), json!({"items": []})),
+            0,
+        );
+        assert_eq!(shown(&app), [(TuiEntryKind::User, "go faster")]);
+        // The entry arrives: the same words as the user's own message,
+        // once, and nothing queued beside it.
+        let placed = json!({
+            "id": 1, "kind": "pi.user", "model": [{
+                "role": "user", "content": [{"type": "text", "text": "go faster"}]
+            }],
+            "data": {"queued": "steer"}
+        });
+        let mut settled = live(json!(["r1", "s1"]), json!({"items": []}));
+        settled["entries"] = json!([placed]);
+        transcript.sync(&mut app, &settled, 0);
+        assert_eq!(shown(&app), [(TuiEntryKind::User, "go faster")]);
+        // A joined burst: one entry, its texts one row each.
+        let joined = json!({
+            "id": 2, "kind": "pi.user", "model": [{
+                "role": "user", "content": [{"type": "text", "text": "one\n---\ntwo"}]
+            }],
+            "data": {"queued": "followUp"}
+        });
+        let mut settled = live(json!(["r1"]), json!({"items": []}));
+        settled["entries"] = json!([placed, joined]);
+        transcript.sync(&mut app, &settled, 0);
+        assert_eq!(
+            shown(&app),
+            [
+                (TuiEntryKind::User, "go faster"),
+                (TuiEntryKind::User, "one"),
+                (TuiEntryKind::User, "two"),
+            ]
+        );
     }
 
     #[test]

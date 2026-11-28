@@ -248,7 +248,9 @@ for stop in interrupt quit; do
     touch "${work_dir}/watched-restart"
     sleep 2.5
     absent 'esc to interrupt'
-    absent '❯ retained-after-resume-stop'
+    # Placed, not re-queued: the follow-up's transcript row stays (it was
+    # placed), but nothing waits in the queue's hint line.
+    absent '↑ to edit'
     absent 'resume-fixture-shell'
     tmux send-keys -t "${session}" '/quit' Enter
   else
@@ -273,7 +275,7 @@ sleep 0.5
 capture
 [ "$(grep -Fc '● error' "${work_dir}/pane.txt")" = 1 ] || fail 'failed resume retried on idle'
 [ "$(grep -Fc '"role":"user"' "${work_dir}/failed-model.jsonl")" = 1 ] || fail 'failed resume consumed follow-ups'
-wait_for '❯ after-offline-error'
+wait_for '● after-offline-error'
 tmux send-keys -t "${session}" '/quit' Enter
 wait_for resume-fixture-shell
 # A session another noel process holds is refused in place: an error line, and
