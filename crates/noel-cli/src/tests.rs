@@ -2903,7 +2903,7 @@ fn bracketed_paste_appends_to_input_and_exits_history_navigation() {
 
     app.paste_text(" pasted");
     assert_eq!(app.input, "old prompt pasted");
-    assert_eq!(input_area_height(&app, Rect::new(0, 0, 80, 20), 0), 1);
+    assert_eq!(input_area_height(&app, Rect::new(0, 0, 80, 20), 0), 3);
     app.history_next();
     assert_eq!(app.input, "old prompt pasted");
 }
@@ -2944,16 +2944,17 @@ fn single_line_input_renders_without_a_border() {
             set_tui_cursor(frame, frame.area(), &app);
         })
         .unwrap();
-    // A tinted strip with the prompt in it, and no border or corners.
+    // A tinted strip with the prompt in it, and no border or corners: one
+    // blank row of the strip above and below the text.
     assert_eq!(
         buffer_rows(terminal.backend().buffer()),
         [
-            "  > draft           ",
             "                    ",
+            "  > draft           ",
             "                    ",
         ]
     );
-    terminal.backend_mut().assert_cursor_position((9, 0));
+    terminal.backend_mut().assert_cursor_position((9, 1));
 }
 
 #[test]
@@ -2967,7 +2968,7 @@ fn typed_newlines_expand_input_area_and_pastes_show_numbered_markers() {
         }
     }
     assert_eq!(input_layout(&app, 76).rows.len(), 4);
-    assert_eq!(input_area_height(&app, Rect::new(0, 0, 80, 20), 0), 4);
+    assert_eq!(input_area_height(&app, Rect::new(0, 0, 80, 20), 0), 6);
     let layout = input_layout(&app, 76);
     let lines = render_input_lines(
         &app,
@@ -2984,7 +2985,7 @@ fn typed_newlines_expand_input_area_and_pastes_show_numbered_markers() {
     let mut pasted = TuiApp::default();
     pasted.paste_text("one\ntwo\nthree\nfour");
     assert_eq!(input_layout(&pasted, 76).rows.len(), 1);
-    assert_eq!(input_area_height(&pasted, Rect::new(0, 0, 80, 20), 0), 1);
+    assert_eq!(input_area_height(&pasted, Rect::new(0, 0, 80, 20), 0), 3);
     let lines = render_input_lines(
         &pasted,
         Rect::new(0, 0, 76, 1),
@@ -3007,11 +3008,26 @@ fn borderless_editor_wraps_and_grows_upward_then_shrinks_on_resize() {
     for (width, height, expected_rows, cursor) in [
         (
             12,
-            3,
-            vec!["  > abcdef  ", "    ghijkl  ", "    mnop    "],
-            (8, 8),
+            5,
+            vec![
+                "            ",
+                "  > abcdef  ",
+                "    ghijkl  ",
+                "    mnop    ",
+                "            ",
+            ],
+            (8, 7),
         ),
-        (24, 1, vec!["  > abcdefghijklmnop    "], (20, 8)),
+        (
+            24,
+            3,
+            vec![
+                "                        ",
+                "  > abcdefghijklmnop    ",
+                "                        ",
+            ],
+            (20, 7),
+        ),
     ] {
         assert_eq!(input_desired_height(&app, width), height);
         let mut terminal = Terminal::new(TestBackend::new(width, 10)).unwrap();
@@ -3020,8 +3036,7 @@ fn borderless_editor_wraps_and_grows_upward_then_shrinks_on_resize() {
             .unwrap();
         let rows = buffer_rows(terminal.backend().buffer());
         // The editor grows upward from the footer: `height` rows ending
-        // at row 9, so the slice starts two rows above the old bordered
-        // frame's start.
+        // just above it.
         assert_eq!(&rows[(9 - height) as usize..9], expected_rows.as_slice());
         assert!(!rows
             .iter()
@@ -3047,13 +3062,13 @@ fn borderless_editor_wraps_and_grows_upward_then_shrinks_on_resize() {
     assert_eq!(
         buffer_rows(terminal.backend().buffer()),
         [
+            "            ",
             "  > abc界   ",
             "    界界e\u{301}   ",
             "            ",
-            "            "
         ]
     );
-    terminal.backend_mut().assert_cursor_position((9, 1));
+    terminal.backend_mut().assert_cursor_position((9, 2));
 }
 
 #[test]
@@ -3088,7 +3103,12 @@ fn tall_drafts_are_bounded_and_scroll_to_the_cursor() {
             .collect::<Vec<_>>()
             .join("\n"),
     );
-    assert_eq!(input_desired_height(&app, 80), MAX_INPUT_ROWS as u16);
+    assert_eq!(
+        input_desired_height(&app, 80),
+        MAX_INPUT_ROWS as u16 + INPUT_PADDING_ROWS as u16
+    );
+    // A 6-row frame leaves 4 for the editor: both padding rows and two
+    // text rows.
     assert_eq!(input_area_height(&app, Rect::new(0, 0, 80, 6), 0), 4);
     let visible = |app: &TuiApp| {
         render_input_lines(
@@ -3118,7 +3138,7 @@ fn large_paste_markers_keep_full_text_and_allow_surrounding_edits() {
     app.paste_text(&paste);
     assert_eq!(app.input, format!("before {paste} after"));
     assert_eq!(app.display_input().0, "before [paste #1 +500 lines] after");
-    assert_eq!(input_desired_height(&app, 80), 1);
+    assert_eq!(input_desired_height(&app, 80), 3);
     app.insert_input_str("!");
     app.move_cursor_left();
     app.move_cursor_left();
@@ -4256,27 +4276,34 @@ fn harness_frame_matches_todo_queue_and_borderless_prompt_example() {
         .draw(|frame| draw_tui(frame, &app, &config))
         .unwrap();
     let rows = buffer_rows(terminal.backend().buffer());
-    let expected = [
-        "─".repeat(80),
-        "  Todo".into(),
-        "  ● task 0".into(),
-        "  ○ task 1".into(),
-        "  ○ task 2".into(),
-        "  ○ task 3".into(),
-        "  ○ task 4".into(),
-        "  … +1 more (1 pending) · ctrl+t to expand".into(),
-        "─".repeat(80),
-        "  ↑ to edit · ctrl+s steers at the next boundary".into(),
-        "  >".into(),
-    ];
+    // The editor strip is three rows ending at the footer's top edge:
+    // its top padding row, the text row with the prompt, and its bottom
+    // padding row.
     assert_eq!(
-        rows[18..29]
+        rows[16..29]
             .iter()
             .map(|row| row.trim_end())
             .collect::<Vec<_>>(),
-        expected.iter().map(String::as_str).collect::<Vec<_>>()
+        [
+            "─".repeat(80),
+            "  Todo".into(),
+            "  ● task 0".into(),
+            "  ○ task 1".into(),
+            "  ○ task 2".into(),
+            "  ○ task 3".into(),
+            "  ○ task 4".into(),
+            "  … +1 more (1 pending) · ctrl+t to expand".into(),
+            "─".repeat(80),
+            "  ↑ to edit · ctrl+s steers at the next boundary".into(),
+            "".into(),
+            "  >".into(),
+            "".into(),
+        ]
+        .iter()
+        .map(String::as_str)
+        .collect::<Vec<_>>()
     );
-    terminal.backend_mut().assert_cursor_position((4, 28));
+    terminal.backend_mut().assert_cursor_position((4, 27));
     // The queue owns the shared separator, with no duplicate rule or
     // blank row between the hints and editor. Both sections can vanish.
     app.todos.clear();
@@ -4285,8 +4312,10 @@ fn harness_frame_matches_todo_queue_and_borderless_prompt_example() {
         .draw(|frame| draw_tui(frame, &app, &config))
         .unwrap();
     let rows = buffer_rows(terminal.backend().buffer());
-    assert!(rows[..28].iter().all(|row| row.trim().is_empty()));
-    assert!(rows[28].starts_with("  > "));
+    // Rows 27 and 28 are the editor's tinted padding rows; only the text
+    // rows above them must be empty.
+    assert!(rows[..27].iter().all(|row| row.trim().is_empty()));
+    assert!(rows[27].starts_with("  > "));
 }
 
 #[test]
@@ -4315,16 +4344,16 @@ fn a_short_frame_with_the_queue_hint_hides_todo_rows_it_cannot_show() {
         queued_messages: vec!["pending".into()],
         ..Default::default()
     };
-    // The editor strip is a single row (two shorter than the old bordered
-    // box), so two more todo rows fit at 14: the panel hides six, naming
-    // exactly what is hidden.
+    // The editor strip is three rows for a single line, the height of the
+    // old bordered box, so at 14 rows the panel hides seven, naming exactly
+    // what is hidden.
     let mut terminal = Terminal::new(TestBackend::new(72, 14)).unwrap();
     terminal
         .draw(|frame| draw_tui(frame, &app, &config))
         .unwrap();
     let text = buffer_rows(terminal.backend().buffer()).join("\n");
     assert!(text.contains("● active-task"));
-    assert!(text.contains("… +6 more (3 pending, 3 done) · ctrl+t to expand"));
+    assert!(text.contains("… +7 more (3 pending, 4 done) · ctrl+t to expand"));
     assert!(text.contains("↑ to edit · Enter or ctrl+enter sends now"));
 }
 
@@ -4412,20 +4441,22 @@ fn tiny_frames_and_multiline_drafts_never_place_cursor_on_the_edge() {
         })
         .unwrap();
     let rows = buffer_rows(terminal.backend().buffer());
-    assert!(rows[0].starts_with("  > first"));
-    assert!(rows[1].starts_with("    second"));
-    assert!(rows[2].starts_with("    third"));
-    terminal.backend_mut().assert_cursor_position((9, 2));
+    // The frame is exactly the strip: a padding row, the three text rows
+    // and the bottom padding row.
+    assert!(rows[1].starts_with("  > first"));
+    assert!(rows[2].starts_with("    second"));
+    assert!(rows[3].starts_with("    third"));
+    terminal.backend_mut().assert_cursor_position((9, 3));
     app.overlay = Overlay::Multiline(Vec::new());
     app.clear_input();
-    assert_eq!(input_desired_height(&app, 40), 2);
-    let mut terminal = Terminal::new(TestBackend::new(40, 4)).unwrap();
+    assert_eq!(input_desired_height(&app, 40), 4);
+    let mut terminal = Terminal::new(TestBackend::new(40, 5)).unwrap();
     terminal
         .draw(|frame| draw_input(frame, frame.area(), &app, &ThemePalette::default()))
         .unwrap();
     let rows = buffer_rows(terminal.backend().buffer());
-    assert!(rows[0].starts_with("  multi> "));
-    assert!(rows[1].contains("submit with . on its own line"));
+    assert!(rows[1].starts_with("  multi> "));
+    assert!(rows[2].contains("submit with . on its own line"));
 }
 
 #[test]
