@@ -82,7 +82,7 @@ tmux send-keys -t "${session_name}" \
   Enter
 
 for _ in $(seq 1 80); do
-  if tmux capture-pane -t "${session_name}" -p -S -2000 | grep -q "│ >"; then
+  if tmux capture-pane -t "${session_name}" -p -S -2000 | grep -q "  >"; then
     touch "${prompt_file}"
     break
   fi
@@ -101,7 +101,7 @@ if ! grep -Fq "noel rust cli" "${work_dir}/live-pane.txt"; then
   echo "TUI transcript did not appear" >&2
   exit 1
 fi
-if ! grep -Fq "│ >" "${work_dir}/live-pane.txt"; then
+if ! grep -Fq "  >" "${work_dir}/live-pane.txt"; then
   cat "${work_dir}/live-pane.txt" >&2
   echo "TUI input prompt did not appear" >&2
   exit 1
@@ -139,7 +139,7 @@ wait_idle() {
   for _ in $(seq 1 600); do
     capture
     if last_line_is_idle_footer "${work_dir}/wait-pane.txt" "${1:-}" \
-      && grep -Eq '^│ (multi)?> +│$' "${work_dir}/wait-pane.txt" \
+      && grep -Eq '^  (multi)?> *$' "${work_dir}/wait-pane.txt" \
       && ! grep -Fq 'Working...' "${work_dir}/wait-pane.txt"; then return; fi
     sleep 0.05
   done
@@ -154,7 +154,7 @@ type_line() {
   for _ in $(seq 1 600); do
     capture
     if draft="${1:0:40}" awk '
-      index($0, "│ > " ENVIRON["draft"]) == 1 || index($0, "│ multi> " ENVIRON["draft"]) == 1 { shown = 1 }
+      index($0, "  > " ENVIRON["draft"]) == 1 || index($0, "  multi> " ENVIRON["draft"]) == 1 { shown = 1 }
       END { exit !shown }' "${work_dir}/wait-pane.txt"; then
       tmux send-keys -t "${session}" Enter
       return
@@ -255,10 +255,10 @@ send_line "/editor draft"
 send_line "/history"
 send_line "history seed"
 tmux send-keys -t "${session_name}" "history draft" Up Down
-wait_for "│ > history draft"
+wait_for "  > history draft"
 send_enter
 tmux send-keys -t "${session_name}" "wheel draft"
-wait_for "│ > wheel draft"
+wait_for "  > wheel draft"
 tmux send-keys -t "${session_name}" Escape "[<64;5;10M"
 # The wheel scrolls the transcript up and leaves it there, where the first
 # frame of a turn is out of view. Return to the latest output before
@@ -277,9 +277,9 @@ tmux send-keys -t "${session_name}" "shift enter three"
 tmux send-keys -t "${session_name}" Escape "[13;2u"
 sleep 0.1
 tmux send-keys -t "${session_name}" "shift enter four"
-wait_for "│   shift enter four"
+wait_for "    shift enter four"
 tmux capture-pane -t "${session_name}" -p -S -2000 > "${work_dir}/expanded-input-pane.txt"
-for expected in "│ > shift enter one" "│   shift enter two" "│   shift enter three" "│   shift enter four"; do
+for expected in "  > shift enter one" "    shift enter two" "    shift enter three" "    shift enter four"; do
   if ! grep -Fq "${expected}" "${work_dir}/expanded-input-pane.txt"; then
     cat "${work_dir}/expanded-input-pane.txt" >&2
     echo "expanded input did not show: ${expected}" >&2
@@ -305,7 +305,7 @@ wait_for "1 image attached"
 [ "$(wc -l < "${clipboard_session}")" = "${before_paste}" ]
 send_line "clipboard image question"
 type_line "/undo"
-wait_for "│ > clipboard image question"
+wait_for "  > clipboard image question"
 tmux capture-pane -t "${session_name}" -p > "${work_dir}/undo-draft.txt"
 grep -Fq "clipboard image question" "${work_dir}/undo-draft.txt"
 grep -Fq "1 image attached" "${work_dir}/undo-draft.txt"
@@ -330,7 +330,7 @@ wait_for "2 images attached"
 send_line "multiple clipboard images"
 send_line "/write ${cwd_dir}/file.txt e2e-ok"
 type_line "/undo"
-wait_for "│ > /write "
+wait_for "  > /write "
 # The undo is a rewind: the file the undone write created is gone, and
 # sending the restored draft writes it again.
 if [ -e "${cwd_dir}/file.txt" ]; then
@@ -720,7 +720,7 @@ tmux send-keys -t "${one_follow_session}" \
   "cd '${cwd_dir}' && NOEL_TUI_E2E_DUMP=1 NOEL_DIR='${agent_dir}' '${cargo_bin}' run -q --manifest-path '${repo_root}/Cargo.toml' -p noel-cli -- --session-dir '${session_dir}' --model faux/echo; printf 'noel-%s\\n' exited" \
   Enter
 session="${one_follow_session}"
-wait_for "│ >"
+wait_for "  >"
 
 # Both follow-ups are queued before the prompt that runs them, and the queue
 # is listed once they have run.
@@ -757,7 +757,7 @@ tmux send-keys -t "${disabled_session}" \
   "cd '${cwd_dir}' && NOEL_TUI_E2E_DUMP=1 NOEL_DIR='${agent_dir}' '${cargo_bin}' run -q --manifest-path '${repo_root}/Cargo.toml' -p noel-cli -- --session-dir '${session_dir}' --model faux/echo --no-tools; printf 'noel-%s\\n' exited" \
   Enter
 session="${disabled_session}"
-wait_for "│ >"
+wait_for "  >"
 
 send_line "/write ${cwd_dir}/blocked.txt blocked"
 quit_noel
@@ -785,7 +785,7 @@ tmux send-keys -t "${stream_session}" \
   Enter
 
 for _ in $(seq 1 80); do
-  if tmux capture-pane -t "${stream_session}" -p -S -2000 | grep -q "│ >"; then
+  if tmux capture-pane -t "${stream_session}" -p -S -2000 | grep -q "  >"; then
     touch "${stream_ready}"
     break
   fi
@@ -813,7 +813,7 @@ stream_draft_seen=""
 for _ in $(seq 1 40); do
   sleep 0.1
   tmux capture-pane -t "${stream_session}" -p -S -2000 > "${work_dir}/stream-draft-pane.txt"
-  if grep -Fq "│ > draft while streaming" "${work_dir}/stream-draft-pane.txt"; then
+  if grep -Fq "  > draft while streaming" "${work_dir}/stream-draft-pane.txt"; then
     stream_draft_seen=1
     break
   fi
@@ -827,9 +827,9 @@ fi
 # Shift+Enter edits the live draft instead of enqueuing a follow-up.
 tmux send-keys -t "${stream_session}" Escape "[13;2u"
 tmux send-keys -t "${stream_session}" -l "shift enter streaming second"
-wait_for "│   shift enter streaming second"
+wait_for "    shift enter streaming second"
 tmux capture-pane -t "${stream_session}" -p > "${work_dir}/stream-newline-pane.txt"
-for expected in "│ > draft while streaming" "│   shift enter streaming second" "esc to interrupt"; do
+for expected in "  > draft while streaming" "    shift enter streaming second" "esc to interrupt"; do
   if ! grep -Fq "${expected}" "${work_dir}/stream-newline-pane.txt"; then
     cat "${work_dir}/stream-newline-pane.txt" >&2
     echo "Shift+Enter during streaming did not show: ${expected}" >&2
@@ -850,7 +850,7 @@ for _ in $(seq 1 40); do
 done
 if ! grep -Fq "● draft while streaming" "${work_dir}/stream-queue-visible.txt" \
   || ! grep -Fq "ctrl+s sends after this response" "${work_dir}/stream-queue-visible.txt" \
-  || ! grep -Fq "╭" "${work_dir}/stream-queue-visible.txt"; then
+  || ! grep -Fq "  >" "${work_dir}/stream-queue-visible.txt"; then
   cat "${work_dir}/stream-queue-visible.txt" >&2
   echo "queued draft pane did not render while streaming" >&2
   exit 1
@@ -858,11 +858,11 @@ fi
 tmux send-keys -t "${stream_session}" Up
 for _ in $(seq 1 40); do
   tmux capture-pane -t "${stream_session}" -p > "${work_dir}/stream-queue-recall.txt"
-  if grep -Fq "│ > draft while streaming" "${work_dir}/stream-queue-recall.txt"; then break; fi
+  if grep -Fq "  > draft while streaming" "${work_dir}/stream-queue-recall.txt"; then break; fi
   sleep 0.1
 done
-if ! grep -Fq "│ > draft while streaming" "${work_dir}/stream-queue-recall.txt" \
-  || ! grep -Fq "│   shift enter streaming second" "${work_dir}/stream-queue-recall.txt"; then
+if ! grep -Fq "  > draft while streaming" "${work_dir}/stream-queue-recall.txt" \
+  || ! grep -Fq "    shift enter streaming second" "${work_dir}/stream-queue-recall.txt"; then
   cat "${work_dir}/stream-queue-recall.txt" >&2
   echo "Up did not recall newest queued draft while streaming" >&2
   exit 1
@@ -1016,7 +1016,7 @@ tmux send-keys -t "${clear_session}" \
   Enter
 
 session="${clear_session}"
-wait_for "│ >"
+wait_for "  >"
 
 send_line "clear-screen-marker"
 clear_before="$(tmux capture-pane -t "${clear_session}" -p -S -2000 2>/dev/null || true)"
@@ -1030,7 +1030,7 @@ fi
 # pane is blank in between, so it is read once both have happened.
 type_line "/clear"
 absent "clear-screen-marker" "/clear did not remove prior pane output"
-wait_for "│ >" "/clear did not redraw the input prompt"
+wait_for "  >" "/clear did not redraw the input prompt"
 clear_output="$(tmux capture-pane -t "${clear_session}" -p -S -2000 2>/dev/null || true)"
 printf '%s\n' "${clear_output}" > "${work_dir}/clear-pane.txt"
 tmux send-keys -t "${clear_session}" "/quit" Enter
@@ -1042,7 +1042,7 @@ if printf '%s\n' "${clear_output}" | grep -Fq "clear-screen-marker"; then
   echo "/clear did not remove prior pane output" >&2
   exit 1
 fi
-if ! printf '%s\n' "${clear_output}" | grep -Fq "│ >"; then
+if ! printf '%s\n' "${clear_output}" | grep -Fq "  >"; then
   cat "${work_dir}/clear-pane.txt" >&2
   echo "/clear did not redraw the input prompt" >&2
   exit 1
@@ -1056,7 +1056,7 @@ tmux new-session -d -s "${input_session}" -x 40 -y 20
 tmux send-keys -t "${input_session}" \
   "cd '${cwd_dir}' && NOEL_DIR='${agent_dir}' '${cargo_bin}' run -q --manifest-path '${repo_root}/Cargo.toml' -p noel-cli -- --session-id growing-input --session-dir '${session_dir}' --model faux/echo --offline" Enter
 session="${input_session}"
-wait_for "│ >"
+wait_for "  >"
 input_capture() { tmux capture-pane -t "${input_session}" -p > "${work_dir}/input-pane.txt"; }
 input_require() {
   if ! grep -Fq "$1" "${work_dir}/input-pane.txt"; then
@@ -1068,13 +1068,13 @@ input_require() {
 # Seed real history so Up/Down below exercises folded-draft restoration.
 send_line "input history seed"
 tmux send-keys -t "${input_session}" -l "abcdefghijklmnopqrstuvwxyz0123456789ABCDEFGHIJ"
-wait_for "│   89ABCDEFGHIJ"
+wait_for "    89ABCDEFGHIJ"
 input_capture
-input_require "│ > abcdefghijklmnopqrstuvwxyz01234567"
-input_require "│   89ABCDEFGHIJ"
+input_require "  > abcdefghijklmnopqrstuvwxyz01234567"
+input_require "    89ABCDEFGHIJ"
 wait_cursor "16,17" "wrapped input cursor did not follow the second row"
 tmux resize-window -t "${input_session}" -x 80 -y 20
-wait_for "│ > abcdefghijklmnopqrstuvwxyz0123456789ABCDEFGHIJ"
+wait_for "  > abcdefghijklmnopqrstuvwxyz0123456789ABCDEFGHIJ"
 wait_cursor "50,17" "resized input did not shrink to one row"
 tmux send-keys -t "${input_session}" C-c
 wait_idle
@@ -1088,7 +1088,7 @@ input_paste() {
 tmux send-keys -t "${input_session}" -l "prefix "
 input_paste "${work_dir}/input-paste.txt"
 tmux send-keys -t "${input_session}" -l " suffix"
-wait_for "│ > prefix [paste #1 +500 lines] suffix"
+wait_for "  > prefix [paste #1 +500 lines] suffix"
 input_capture
 if grep -Fq "paste-line-" "${work_dir}/input-pane.txt"; then
   echo "collapsed paste leaked full contents into the editor" >&2
@@ -1096,7 +1096,7 @@ if grep -Fq "paste-line-" "${work_dir}/input-pane.txt"; then
 fi
 # The folded draft and cursor survive a round-trip through prompt history.
 tmux send-keys -t "${input_session}" Up
-wait_for "│ > input history seed"
+wait_for "  > input history seed"
 tmux send-keys -t "${input_session}" Down
 wait_for "[paste #1 +500 lines] suffix"
 tmux send-keys -t "${input_session}" Enter
@@ -1127,7 +1127,7 @@ wait_for "[paste #2 +500 lines]"
 tmux send-keys -t "${input_session}" BSpace
 absent "[paste" "Backspace did not remove the entire folded paste"
 input_capture
-input_require "│ > keep"
+input_require "  > keep"
 input_paste "${work_dir}/input-paste.txt"
 wait_for "[paste #3 +500 lines]"
 tmux send-keys -t "${input_session}" C-c
@@ -1158,7 +1158,7 @@ tmux new-session -d -s "${modern_session}" -x 100 -y 40
 tmux send-keys -t "${modern_session}" \
   "cd '${cwd_dir}' && env -u NO_COLOR NOEL_DIR='${agent_dir}' '${cargo_bin}' run -q --manifest-path '${repo_root}/Cargo.toml' -p noel-cli -- --session '${modern_log}' --session-dir '${session_dir}' --model faux/echo --offline" Enter
 session="${modern_session}"
-wait_for "│ >"
+wait_for "  >"
 modern_capture() { tmux capture-pane -t "${modern_session}" -p -S -2000 > "${work_dir}/modern-pane.txt"; }
 modern_require() {
   if ! grep -Fq "$1" "${work_dir}/modern-pane.txt"; then
@@ -1168,7 +1168,7 @@ modern_require() {
   fi
 }
 modern_capture
-for marker in "  Todo" "╭" "│ >" "╰" "↑ to edit · Enter or ctrl+enter sends now" "reason-first" "4 more lines, ctrl+o to expand" "Used Read" "fixture.rs" "… output-last" "7 more lines" "done-recent" "active-task" "+3 more (3 done)" "● recall queued fixture"; do modern_require "${marker}"; done
+for marker in "  Todo" "  >" "↑ to edit · Enter or ctrl+enter sends now" "reason-first" "4 more lines, ctrl+o to expand" "Used Read" "fixture.rs" "… output-last" "7 more lines" "done-recent" "active-task" "+3 more (3 done)" "● recall queued fixture"; do modern_require "${marker}"; done
 if grep -Eq 'reason-last|output-first|output-seventh|done-oldest' "${work_dir}/modern-pane.txt"; then
   cat "${work_dir}/modern-pane.txt" >&2
   echo "collapsed previews/tasks leaked hidden rows" >&2
@@ -1184,15 +1184,15 @@ tmux send-keys -t "${modern_session}" C-o C-t
 tmux resize-window -t "${modern_session}" -x 72 -y 14
 wait_for "+7 more (3 pending, 4 done)"
 modern_capture
-for marker in "Todo" "+7 more (3 pending, 4 done)" "● recall queued fixture" "│ >" "╭" "╰"; do modern_require "${marker}"; done
+for marker in "Todo" "+7 more (3 pending, 4 done)" "● recall queued fixture" "  >"; do modern_require "${marker}"; done
 tmux resize-window -t "${modern_session}" -x 100 -y 40
 # A resize and a key that reach the TUI together can leave the key unread
 # until more input arrives, so Up is sent once the taller frame is drawn.
 wait_for "+3 more (3 done)"
 tmux send-keys -t "${modern_session}" Up
-wait_for "│ > recall queued fixture"
+wait_for "  > recall queued fixture"
 modern_capture
-modern_require "│ > recall queued fixture"
+modern_require "  > recall queued fixture"
 if grep -Fq "● recall queued fixture" "${work_dir}/modern-pane.txt"; then
   echo "recalled queue message was not removed from pane" >&2
   exit 1

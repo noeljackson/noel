@@ -43,7 +43,7 @@ absent() {
   fail "unexpected marker: $1"
 }
 first_row() { head -n 1 "${work_dir}/pane.txt"; }
-wait_for '│ >'
+wait_for '  >'
 wait_for saved-answer-080
 [ "$(tmux display-message -p -t "${session}" '#{alternate_on}')" = 1 ]
 absent saved-answer-001
@@ -51,9 +51,9 @@ absent saved-answer-001
 tmux send-keys -t "${session}" -l 'retained draft'
 tmux send-keys -t "${session}" PPage
 wait_for 'Scroll to bottom'
-wait_for '│ > retained draft'
+wait_for '  > retained draft'
 reading_first="$(first_row)"
-input_row="$(grep -nF '│ > retained draft' "${work_dir}/pane.txt" | cut -d: -f1)"
+input_row="$(grep -nF '  > retained draft' "${work_dir}/pane.txt" | cut -d: -f1)"
 # Width and height resizing keeps the same logical top row.
 for size in '60 14' '100 30' '80 20'; do
   read -r width height <<< "${size}"
@@ -61,7 +61,7 @@ for size in '60 14' '100 30' '80 20'; do
   sleep 0.3
   wait_for 'Scroll to bottom'
   [ "$(first_row)" = "${reading_first}" ] || fail 'resize changed reading anchor'
-  wait_for '│ > retained draft'
+  wait_for '  > retained draft'
 done
 # Walk all the way to the beginning, and all the way back without clipping.
 for _ in $(seq 1 10); do tmux send-keys -t "${session}" PPage; done
@@ -72,8 +72,8 @@ absent 'Scroll to bottom'
 # SGR wheel events are handled by the app; editor history is not touched.
 tmux send-keys -t "${session}" Escape '[<64;5;5M'
 wait_for 'Scroll to bottom'
-wait_for '│ > retained draft'
-[ "$(grep -nF '│ > retained draft' "${work_dir}/pane.txt" | cut -d: -f1)" = "${input_row}" ]
+wait_for '  > retained draft'
+[ "$(grep -nF '  > retained draft' "${work_dir}/pane.txt" | cut -d: -f1)" = "${input_row}" ]
 tmux send-keys -t "${session}" Escape '[<65;5;5M'
 wait_for saved-answer-080
 absent 'Scroll to bottom'
@@ -88,7 +88,7 @@ tmux send-keys -t "${session}" PPage
 wait_for 'Scroll to bottom'
 tmux send-keys -t "${session}" Escape
 wait_for saved-answer-080
-wait_for '│ > retained draft'
+wait_for '  > retained draft'
 absent 'Scroll to bottom'
 # A selector owns Esc first; dismissing it must preserve reading and draft.
 tmux send-keys -t "${session}" C-c PPage
@@ -101,7 +101,7 @@ tmux send-keys -t "${session}" Escape
 # it, as a chord: go on once the selector it closes is gone.
 absent '┌ provider selector'
 wait_for 'Scroll to bottom'
-wait_for '│ >'
+wait_for '  >'
 [ "$(first_row)" = "${selector_anchor}" ] || fail 'selector Escape changed reading anchor'
 anchor_before_reload="$(first_row)"
 tmux send-keys -t "${session}" '/reload' Enter
@@ -123,10 +123,10 @@ tmux send-keys -t "${session}" -l 'stream draft'
 sleep 0.4
 wait_for 'new output'
 [ "$(first_row)" = "${stream_first}" ] || fail 'streaming stole reading position'
-wait_for '│ > stream draft'
+wait_for '  > stream draft'
 tmux send-keys -t "${session}" Escape
 absent 'Scroll to bottom'
-wait_for '│ > stream draft'
+wait_for '  > stream draft'
 wait_for 'esc to interrupt'
 # Wait for completion, checking the journal so a user prompt cannot impersonate
 # the final assistant row on screen. Esc must not have interrupted the turn.
@@ -149,13 +149,13 @@ done
 for i in $(seq 1 100); do grep -Fq "streamed-answer-$(printf '%03d' "${i}")" "${work_dir}/stream-windows.txt"; done
 tmux send-keys -t "${session}" Escape
 absent 'Scroll to bottom'
-wait_for '│ > stream draft'
+wait_for '  > stream draft'
 tmux send-keys -t "${session}" C-c '/clear' Enter
 sleep 0.3
 absent saved-answer-
 absent streamed-answer-
 absent 'Scroll to bottom'
-wait_for '│ >'
+wait_for '  >'
 tmux send-keys -t "${session}" PPage
 absent saved-answer-
 tmux send-keys -t "${session}" '/quit' Enter
@@ -175,7 +175,7 @@ restart_fixture() {
   tmux new-session -d -s "${session}" -x 100 -y 24
   tmux send-keys -t "${session}" \
     "cd '${work_dir}' && env -u NOEL_TUI_E2E_DUMP NOEL_DOGFOOD_AUTO_RESTART='${3:-0}' NOEL_DOGFOOD_RESTART_EXE='${work_dir}/watched-restart' NOEL_FAUX_STREAM_DELAY_MS='${2:-0}' NOEL_FAUX_STREAM_CHARS=1 NOEL_DIR='${work_dir}/agent' '${noel_bin}' --session '$1' --session-dir '${work_dir}' --model faux/echo --offline; printf 'resume-fixture-shell\\n'" Enter
-  wait_for '│ >'
+  wait_for '  >'
 }
 printf 'completed-direct-read-marker\n' > "${work_dir}/direct.txt"
 printf '{"type":"started","session_id":"direct","cwd":"."}\n' > "${work_dir}/direct.jsonl"
@@ -294,9 +294,9 @@ restart_fixture "${work_dir}/direct.jsonl"
 # Wide enough that the error, which names the full journal path, fits a row.
 tmux resize-window -t "${session}" -x 240 -y 24
 # A resize and input that reach the TUI together can leave the input unread
-# until more arrives, so the line is typed once the prompt box has been drawn
-# at the new width.
-wait_for "╭$(printf '─%.0s' $(seq 1 238))╮"
+# until more arrives, so the line is typed once the prompt strip has been
+# redrawn at the new width.
+wait_for "  > "
 tmux send-keys -t "${session}" "/resume ${work_dir}/held.jsonl" Enter
 wait_for "held.jsonl is in use by another noel process (pid ${holder_pid})"
 tmux send-keys -t "${session}" 'after-locked-resume' Enter
@@ -319,7 +319,7 @@ touch "${work_dir}/watched-restart"
 restarted=''
 for _ in $(seq 1 150); do
   capture
-  if ! grep -Fq 'no todos' "${work_dir}/pane.txt" && grep -Fq '│ >' "${work_dir}/pane.txt"; then restarted=1; break; fi
+  if ! grep -Fq 'no todos' "${work_dir}/pane.txt" && grep -Fq '  >' "${work_dir}/pane.txt"; then restarted=1; break; fi
   sleep 0.1
 done
 [ -n "${restarted}" ] || fail 'touching the watched binary did not restart noel'

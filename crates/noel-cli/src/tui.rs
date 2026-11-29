@@ -2051,7 +2051,6 @@ pub(crate) fn input_desired_height(app: &TuiApp, width: u16) -> u16 {
         .rows
         .len()
         .min(MAX_INPUT_ROWS)
-        + 2
         + usize::from(app.multiline().is_some())
         + usize::from(!app.input_media.is_empty())) as u16
 }
@@ -2623,11 +2622,12 @@ pub(crate) fn push_tool_lines(lines: &mut Vec<Line<'static>>, text: &str, palett
 }
 
 pub(crate) fn input_block(palette: &ThemePalette) -> Block<'static> {
+    // No border, rounded or otherwise: the editor is a tinted strip with
+    // the prompt arrow in it, not a box. Horizontal padding of 2 keeps the
+    // wrapping and cursor math identical to the old bordered layout
+    // (border cell + padding cell per side).
     Block::default()
-        .borders(Borders::ALL)
-        .border_type(BorderType::Rounded)
-        .border_style(palette.secondary().fg(palette.border))
-        .padding(Padding::horizontal(1))
+        .padding(Padding::horizontal(2))
         .style(Style::default().fg(palette.foreground).bg(palette.surface))
 }
 

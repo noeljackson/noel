@@ -88,10 +88,11 @@
 
 `/reload` reloads config, prompts, context files, model metadata, keybindings, provider availability, and tool definitions without clearing the current session state. It keeps the session's project trust decision and command-line overrides (such as `--system-prompt`, `-e`, `--tools`, and `--api-key`), as do `/models refresh` and `/models reset`. RPC mode has no reload: it keeps the config startup built.
 
-The editor uses a rounded box with a `>` prompt. A labeled Todo section and
-queued-message previews sit above it, separated by muted rules. Drafts wrap
-and the box grows upward with newlines or wrapping, up to ten visible input
-rows; longer drafts scroll vertically to keep the cursor visible. Shift+Enter
+The editor is a borderless tinted strip with a `>` prompt. A labeled Todo
+section and queued-message previews sit above it, separated by muted rules.
+Drafts wrap and the strip grows upward with newlines or wrapping, up to ten
+visible input rows; longer drafts scroll vertically to keep the cursor
+visible. Shift+Enter
 inserts a newline without submitting (also while streaming); Enter submits or
 queues the complete draft. Ctrl+J is an alternative when the terminal does not
 report Shift+Enter distinctly. A draft that starts with `/` shows the
