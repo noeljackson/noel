@@ -2571,21 +2571,6 @@
           },
           {
             "provider": "huggingface",
-            "id": "moonshotai/Kimi-K2-Instruct",
-            "thinkingLevel": "low"
-          },
-          {
-            "provider": "huggingface",
-            "id": "moonshotai/Kimi-K2-Instruct-0905",
-            "thinkingLevel": "low"
-          },
-          {
-            "provider": "huggingface",
-            "id": "moonshotai/Kimi-K2-Thinking",
-            "thinkingLevel": "low"
-          },
-          {
-            "provider": "huggingface",
             "id": "moonshotai/Kimi-K2.5",
             "thinkingLevel": "low"
           },
