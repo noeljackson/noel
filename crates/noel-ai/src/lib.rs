@@ -102,6 +102,7 @@ pub enum ProviderApi {
     Anthropic,
     Google,
     GoogleVertex,
+    Antigravity,
     Bedrock,
     Mistral,
 }
@@ -118,6 +119,7 @@ impl ProviderApi {
             Self::Anthropic => "anthropic-messages",
             Self::Google => "google-generative-ai",
             Self::GoogleVertex => "google-vertex",
+            Self::Antigravity => "antigravity-generate-content",
             Self::Bedrock => "bedrock-converse-stream",
             Self::Mistral => "mistral-conversations",
         }
@@ -135,6 +137,7 @@ impl ProviderApi {
             Self::Anthropic,
             Self::Google,
             Self::GoogleVertex,
+            Self::Antigravity,
             Self::Bedrock,
             Self::Mistral,
         ]
@@ -186,6 +189,12 @@ pub enum ProviderAuth {
         access_token: String,
         account_id: Option<String>,
     },
+    GoogleOAuth {
+        access_token: String,
+    },
+    AntigravityOAuth {
+        access_token: String,
+    },
 }
 
 impl std::fmt::Debug for ProviderAuth {
@@ -201,6 +210,12 @@ impl std::fmt::Debug for ProviderAuth {
                 .field("access_token", &"[REDACTED]")
                 .field("account_id", account_id)
                 .finish(),
+            Self::GoogleOAuth { .. } => {
+                formatter.write_str("GoogleOAuth { access_token: [REDACTED] }")
+            }
+            Self::AntigravityOAuth { .. } => {
+                formatter.write_str("AntigravityOAuth { access_token: [REDACTED] }")
+            }
         }
     }
 }
@@ -671,6 +686,7 @@ pub fn create_provider_with_client(
         ProviderApi::Anthropic => Box::new(AnthropicProvider { config, client }),
         ProviderApi::Google => Box::new(GoogleProvider { config, client }),
         ProviderApi::GoogleVertex => Box::new(GoogleVertexProvider { config, client }),
+        ProviderApi::Antigravity => Box::new(AntigravityProvider { config, client }),
         ProviderApi::Bedrock => Box::new(BedrockProvider { config, client }),
         ProviderApi::Mistral => Box::new(MistralProvider { config, client }),
     }

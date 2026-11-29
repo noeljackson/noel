@@ -631,6 +631,8 @@ pub enum ProviderApi {
     Google,
     #[serde(rename = "google-vertex")]
     GoogleVertex,
+    #[serde(rename = "antigravity-generate-content", alias = "antigravity")]
+    Antigravity,
     #[serde(rename = "bedrock-converse-stream", alias = "amazon-bedrock")]
     Bedrock,
     #[serde(rename = "mistral-conversations", alias = "mistral")]
@@ -650,6 +652,7 @@ impl From<&noel_ai::ProviderApi> for ProviderApi {
             noel_ai::ProviderApi::Anthropic => Self::Anthropic,
             noel_ai::ProviderApi::Google => Self::Google,
             noel_ai::ProviderApi::GoogleVertex => Self::GoogleVertex,
+            noel_ai::ProviderApi::Antigravity => Self::Antigravity,
             noel_ai::ProviderApi::Bedrock => Self::Bedrock,
             noel_ai::ProviderApi::Mistral => Self::Mistral,
         }
@@ -667,6 +670,7 @@ impl From<&ProviderApi> for noel_ai::ProviderApi {
             ProviderApi::Anthropic => Self::Anthropic,
             ProviderApi::Google => Self::Google,
             ProviderApi::GoogleVertex => Self::GoogleVertex,
+            ProviderApi::Antigravity => Self::Antigravity,
             ProviderApi::Bedrock => Self::Bedrock,
             ProviderApi::Mistral => Self::Mistral,
         }

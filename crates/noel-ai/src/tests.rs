@@ -2380,10 +2380,12 @@ fn every_catalog_base_url_gets_its_apis_path() {
                 "/v1/chat/completions".to_string(),
             ),
             // Bedrock and Vertex build their URLs from the region and
-            // project; Azure has no catalog URL.
+            // project; Azure has no catalog URL. Antigravity's URL is built
+            // by its own test.
             ProviderApi::Bedrock
             | ProviderApi::GoogleVertex
-            | ProviderApi::AzureOpenAiResponses => continue,
+            | ProviderApi::AzureOpenAiResponses
+            | ProviderApi::Antigravity => continue,
         };
         assert_eq!(
             url,
@@ -3381,7 +3383,7 @@ fn google_tools_matches_ts_request_shape() {
         session_id: None,
         traits: ModelTraits::default(),
     });
-    let headers = google_headers("google-key").expect("headers");
+    let headers = google_headers(&GoogleAuth::ApiKey("google-key")).expect("headers");
     for name in ["content-type", "user-agent", "x-goog-api-client"] {
         assert_eq!(
             headers.get(name).and_then(|value| value.to_str().ok()),
@@ -3635,7 +3637,7 @@ fn google_gemini_matches_ts_request_shape() {
         traits: ModelTraits::default(),
     });
     let fixture_request = &fixture["request"];
-    let headers = google_headers("google-key").expect("headers");
+    let headers = google_headers(&GoogleAuth::ApiKey("google-key")).expect("headers");
 
     assert_eq!(
         google_url(&config).expect("url"),
@@ -3651,6 +3653,120 @@ fn google_gemini_matches_ts_request_shape() {
     assert!(headers.get("x-goog-api-key").is_some());
 
     assert_eq!(google_body(&config, &request), fixture_request["body"]);
+}
+
+#[test]
+fn google_oauth_headers_send_bearer_token_and_no_api_key() {
+    let headers = google_headers(&GoogleAuth::OAuth("ya29.google-token")).expect("headers");
+    assert_eq!(
+        headers
+            .get("authorization")
+            .and_then(|value| value.to_str().ok()),
+        Some("Bearer ya29.google-token")
+    );
+    assert!(headers.get("x-goog-api-key").is_none());
+    assert_eq!(
+        headers
+            .get("content-type")
+            .and_then(|value| value.to_str().ok()),
+        Some("application/json")
+    );
+    assert!(headers.get("x-goog-api-client").is_some());
+    assert!(headers.get("user-agent").is_some());
+}
+
+#[test]
+fn antigravity_url_body_and_headers_wrap_the_code_assist_envelope() {
+    let config = with_catalog(ProviderConfig {
+        model: ModelRef {
+            provider: "antigravity".to_string(),
+            id: "gemini-4-neon-high".to_string(),
+        },
+        api: ProviderApi::Antigravity,
+        base_url: Some("https://daily-cloudcode-pa.googleapis.com".to_string()),
+        auth: ProviderAuth::AntigravityOAuth {
+            access_token: "ya29.agy-token".to_string(),
+        },
+        thinking_level: None,
+        thinking_budget_tokens: None,
+        session_id: None,
+        traits: ModelTraits::default(),
+    });
+    assert_eq!(
+        antigravity_url(&config, false),
+        "https://daily-cloudcode-pa.googleapis.com/v1internal:generateContent"
+    );
+    assert_eq!(
+        antigravity_url(&config, true),
+        "https://daily-cloudcode-pa.googleapis.com/v1internal:streamGenerateContent?alt=sse"
+    );
+    let request = ProviderRequest {
+        max_output_tokens: None,
+        system_prompt: None,
+        messages: vec![ChatMessage {
+            role: ChatRole::User,
+            content: "reply with exactly: NEON".to_string(),
+            media: Vec::new(),
+            tool_call_id: None,
+            tool_name: None,
+            tool_calls: Vec::new(),
+        }],
+        tools: Vec::new(),
+    };
+    let body = antigravity_body(&config, &request);
+    // The envelope: model at the top, the Gemini request inside `request`.
+    assert_eq!(
+        body.get("model").and_then(Value::as_str),
+        Some("gemini-4-neon-high")
+    );
+    let inner = body.get("request").expect("request envelope");
+    assert!(
+        inner.get("contents").is_some(),
+        "contents inside the request: {inner}"
+    );
+    assert!(
+        inner.get("model").is_none(),
+        "no model inside the request: {inner}"
+    );
+
+    let headers = antigravity_headers("ya29.agy-token").expect("headers");
+    assert_eq!(
+        headers
+            .get("authorization")
+            .and_then(|value| value.to_str().ok()),
+        Some("Bearer ya29.agy-token")
+    );
+    // The service gates the license on the Antigravity CLI's user-agent
+    // (403 SUBSCRIPTION_REQUIRED without it).
+    assert!(
+        headers
+            .get("user-agent")
+            .and_then(|value| value.to_str().ok())
+            .is_some_and(|agent| agent.starts_with("antigravity/cli/")),
+        "user agent must be the antigravity CLI's"
+    );
+}
+
+#[test]
+fn antigravity_sse_parser_unwraps_the_response_envelope() {
+    let mut events = Vec::new();
+    let mut parser = AntigravitySseParser::default();
+    let data = r#"{"response":{"candidates":[{"content":{"parts":[{"text":"NEON-STREAM"}],"role":"model"},"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":10,"candidatesTokenCount":2,"totalTokenCount":12}}}"#;
+    let mut sink = |event| {
+        events.push(event);
+        Ok(())
+    };
+    parser.parse_data(data, &mut sink).expect("parse");
+    let reason = parser.finish(&mut sink).expect("finish");
+    assert_eq!(reason, "STOP");
+    let text = events
+        .iter()
+        .map(|event| match event {
+            StreamEvent::Text(text) => text.clone(),
+            _ => String::new(),
+        })
+        .collect::<String>();
+    assert!(text.contains("NEON-STREAM"), "{events:?}");
 }
 
 #[test]

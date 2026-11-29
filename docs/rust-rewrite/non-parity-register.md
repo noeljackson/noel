@@ -103,8 +103,18 @@ shape cannot represent that.
 ### Native OAuth Enrollment Flows
 
 Rust supports interactive OAuth login (`noel login openai-codex` device
-authorization, `noel login anthropic` PKCE paste-code) using the official Codex
-CLI and Claude Code public client registrations and endpoint contracts.
+authorization, `noel login anthropic` PKCE paste-code, `noel login google`
+PKCE paste-code, `noel login antigravity` PKCE paste-code) using the official
+Codex CLI, Claude Code, Gemini CLI, and Antigravity CLI public client
+registrations and endpoint contracts. The Google login's tokens serve the same
+Gemini API endpoint the `google` provider calls, sent as a bearer token instead
+of an API key; the Gemini CLI's cached credentials (`~/.gemini/
+oauth_creds.json`) are also imported read-only, like the Claude Code and Codex
+login files. The Antigravity login's tokens serve the licensed AI Code backend
+the `antigravity` provider calls (`daily-cloudcode-pa.googleapis.com`, with
+the Antigravity CLI's user-agent, which the service's license gate requires);
+`agy`'s own login file (`~/.gemini/antigravity-cli/antigravity-oauth-token`)
+and `ANTIGRAVITY_ACCESS_TOKEN` are read the same way.
 
 Reason: upstream pi authenticates via API keys or imported credential files.
 Native enrollment removes the manual import step while storing credentials in

@@ -726,7 +726,9 @@ fn credential_value(auth: &ResolvedAuth) -> &str {
     match auth {
         ResolvedAuth::ApiKey(key) => key,
         ResolvedAuth::ClaudeCodeOAuth { access_token, .. }
-        | ResolvedAuth::ChatGptOAuth { access_token, .. } => access_token,
+        | ResolvedAuth::ChatGptOAuth { access_token, .. }
+        | ResolvedAuth::GoogleOAuth { access_token, .. }
+        | ResolvedAuth::AntigravityOAuth { access_token, .. } => access_token,
     }
 }
 

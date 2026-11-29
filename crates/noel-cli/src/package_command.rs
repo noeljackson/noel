@@ -386,7 +386,7 @@ pub(crate) fn print_package_help(command: &str) {
 pub(crate) fn print_auth_help(command: &str) {
     match command {
         "login" => println!(
-            "usage: noel login <provider> [--account <name>] [--api-key <key|env:VAR|->]\n\nStore API-key auth in ~/.noel/auth.json. Without --api-key, noel starts the OAuth login flow for providers that support it (openai-codex, anthropic); other providers store env:<provider default> when that environment variable is present. Without --account, the account is \"default\"."
+            "usage: noel login <provider> [--account <name>] [--api-key <key|env:VAR|->]\n\nStore API-key auth in ~/.noel/auth.json. Without --api-key, noel starts the OAuth login flow for providers that support it (google, antigravity, openai-codex, anthropic); other providers store env:<provider default> when that environment variable is present. Without --account, the account is \"default\"."
         ),
         "logout" => println!(
             "usage: noel logout <provider> [--account <name>]\n\nRemove stored provider auth. Without --account, removes the \"default\" account."

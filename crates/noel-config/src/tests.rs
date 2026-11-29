@@ -1413,7 +1413,9 @@ fn auth_discovery_matches_upstream_ts_fixture() {
         let token = match auth_for_provider(&AuthData::default(), provider, None) {
             Some(ResolvedAuth::ApiKey(key)) => Some(key),
             Some(ResolvedAuth::ClaudeCodeOAuth { access_token, .. })
-            | Some(ResolvedAuth::ChatGptOAuth { access_token, .. }) => Some(access_token),
+            | Some(ResolvedAuth::ChatGptOAuth { access_token, .. })
+            | Some(ResolvedAuth::GoogleOAuth { access_token, .. })
+            | Some(ResolvedAuth::AntigravityOAuth { access_token, .. }) => Some(access_token),
             None => None,
         };
         assert_eq!(
@@ -1868,9 +1870,15 @@ fn default_models_are_upstreams_catalog_in_full() {
         .collect::<BTreeSet<_>>();
     assert_eq!(
         port_only,
-        BTreeSet::from(["faux", "kimi-coding-openai", "zai-anthropic", "zai-coding"])
+        BTreeSet::from([
+            "faux",
+            "kimi-coding-openai",
+            "zai-anthropic",
+            "zai-coding",
+            "antigravity",
+        ])
     );
-    assert_eq!(defaults.len(), compared + 7);
+    assert_eq!(defaults.len(), compared + 11);
     assert!(providers.contains("azure") && !providers.contains(LEGACY_AZURE_PROVIDER));
 }
 
@@ -2272,6 +2280,108 @@ fn reads_claude_code_oauth_credentials_file() {
             expires: 0,
         })
     );
+
+    let _ = fs::remove_dir_all(root);
+}
+
+#[test]
+fn reads_gemini_cli_oauth_credentials_file() {
+    let root = test_dir("noel-config-gemini-oauth");
+    fs::create_dir_all(&root).expect("create root");
+    let path = root.join("oauth_creds.json");
+    // google-auth-library's Credentials shape, camelCase, expiry in
+    // milliseconds.
+    fs::write(
+        &path,
+        r#"{"access_token":"ya29.google-access","refresh_token":"google-refresh","token_type":"Bearer","expiry_date":4102444800000,"scope":"https://www.googleapis.com/auth/cloud-platform"}"#,
+    )
+    .expect("write auth");
+
+    assert_eq!(
+        read_gemini_cli_oauth_from_path(&path),
+        Some(ResolvedAuth::GoogleOAuth {
+            access_token: "ya29.google-access".to_string(),
+            refresh_token: Some("google-refresh".to_string()),
+            expires: 4102444800,
+        })
+    );
+
+    let _ = fs::remove_dir_all(root);
+}
+
+#[test]
+fn gemini_cli_oauth_without_access_token_is_none() {
+    let root = test_dir("noel-config-gemini-empty");
+    fs::create_dir_all(&root).expect("create root");
+    let path = root.join("oauth_creds.json");
+    fs::write(&path, r#"{"refresh_token":"google-refresh"}"#).expect("write auth");
+
+    assert_eq!(read_gemini_cli_oauth_from_path(&path), None);
+
+    let _ = fs::remove_dir_all(root);
+}
+
+#[test]
+fn oauth_for_provider_maps_google_to_google_oauth() {
+    assert_eq!(
+        oauth_for_provider(
+            "google",
+            "ya29.access".to_string(),
+            Some("refresh".to_string()),
+            4102444800,
+            None,
+        ),
+        ResolvedAuth::GoogleOAuth {
+            access_token: "ya29.access".to_string(),
+            refresh_token: Some("refresh".to_string()),
+            expires: 4102444800,
+        }
+    );
+    // A login stored under a provider that takes no OAuth falls back to the
+    // API key kind, as the Claude and ChatGPT logins do for their peers.
+    assert_eq!(
+        oauth_for_provider("openrouter", "token".to_string(), None, 0, None),
+        ResolvedAuth::ApiKey("token".to_string())
+    );
+}
+
+#[test]
+fn reads_antigravity_cli_login_file() {
+    let root = test_dir("noel-config-antigravity-login");
+    fs::create_dir_all(&root).expect("create root");
+    let path = root.join("antigravity-oauth-token");
+    // The shape `agy` and Codewire both write.
+    fs::write(
+        &path,
+        r#"{"token":{"access_token":"ya29.agy","token_type":"Bearer","refresh_token":"agy-refresh","expiry":"2026-11-29T14:12:50.889925329+01:00"},"auth_method":"consumer","id_token_email":"noeldjackson@gmail.com"}"#,
+    )
+    .expect("write login");
+
+    assert_eq!(
+        read_antigravity_cli_oauth_from_path(&path),
+        Some(ResolvedAuth::AntigravityOAuth {
+            access_token: "ya29.agy".to_string(),
+            refresh_token: Some("agy-refresh".to_string()),
+            // 2026-11-29T13:12:50Z (the +01:00 offset applied).
+            expires: 1795957970,
+        })
+    );
+
+    let _ = fs::remove_dir_all(root);
+}
+
+#[test]
+fn antigravity_login_file_without_access_token_is_none() {
+    let root = test_dir("noel-config-antigravity-empty");
+    fs::create_dir_all(&root).expect("create root");
+    let path = root.join("antigravity-oauth-token");
+    fs::write(
+        &path,
+        r#"{"token":{"refresh_token":"agy-refresh"},"auth_method":"consumer"}"#,
+    )
+    .expect("write login");
+
+    assert_eq!(read_antigravity_cli_oauth_from_path(&path), None);
 
     let _ = fs::remove_dir_all(root);
 }

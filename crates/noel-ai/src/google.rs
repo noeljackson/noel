@@ -11,11 +11,11 @@ pub(crate) struct GoogleProvider {
 #[async_trait]
 impl Provider for GoogleProvider {
     async fn complete(&self, request: ProviderRequest) -> Result<Vec<StreamEvent>, ProviderError> {
-        let api_key = self.api_key()?;
+        let auth = self.auth()?;
         let response = self
             .client
             .post(google_url(&self.config)?)
-            .headers(google_headers(&api_key)?)
+            .headers(google_headers(&auth)?)
             .json(&google_body(&self.config, &request))
             .send()
             .await?;
@@ -34,11 +34,11 @@ impl Provider for GoogleProvider {
         request: ProviderRequest,
         on_event: &mut (dyn FnMut(StreamEvent) -> Result<(), ProviderError> + Send),
     ) -> Result<(), ProviderError> {
-        let api_key = self.api_key()?;
+        let auth = self.auth()?;
         let response = self
             .client
             .post(google_url(&self.config)?)
-            .headers(google_headers(&api_key)?)
+            .headers(google_headers(&auth)?)
             .json(&google_body(&self.config, &request))
             .send()
             .await?;
@@ -55,9 +55,10 @@ impl Provider for GoogleProvider {
 }
 
 impl GoogleProvider {
-    pub(crate) fn api_key(&self) -> Result<String, ProviderError> {
+    pub(crate) fn auth(&self) -> Result<GoogleAuth<'_>, ProviderError> {
         match &self.config.auth {
-            ProviderAuth::ApiKey(api_key) => Ok(api_key.clone()),
+            ProviderAuth::ApiKey(api_key) => Ok(GoogleAuth::ApiKey(api_key)),
+            ProviderAuth::GoogleOAuth { access_token } => Ok(GoogleAuth::OAuth(access_token)),
             _ => Err(ProviderError::MissingApiKey {
                 provider: self.config.model.provider.clone(),
             }),
@@ -79,9 +80,22 @@ pub(crate) fn google_url(config: &ProviderConfig) -> Result<String, ProviderErro
     ))
 }
 
-pub(crate) fn google_headers(api_key: &str) -> Result<HeaderMap, ProviderError> {
+pub(crate) fn google_headers(auth: &GoogleAuth<'_>) -> Result<HeaderMap, ProviderError> {
     let mut headers = HeaderMap::new();
-    headers.insert("x-goog-api-key", HeaderValue::from_str(api_key)?);
+    match auth {
+        GoogleAuth::ApiKey(api_key) => {
+            headers.insert("x-goog-api-key", HeaderValue::from_str(api_key)?);
+        }
+        GoogleAuth::OAuth(access_token) => {
+            // The Gemini API takes OAuth 2.0 access tokens as a bearer
+            // token (`Authorization: Bearer`), the same header the Vertex
+            // SDKs send for user tokens.
+            headers.insert(
+                AUTHORIZATION,
+                HeaderValue::from_str(&format!("Bearer {access_token}"))?,
+            );
+        }
+    }
     headers.insert(CONTENT_TYPE, HeaderValue::from_static("application/json"));
     // pi's identity headers and the `@google/genai` SDK's own defaults:
     // the SDK merges its `User-Agent`/`x-goog-api-client` label under the
@@ -93,6 +107,12 @@ pub(crate) fn google_headers(api_key: &str) -> Result<HeaderMap, ProviderError> 
     );
     headers.insert(USER_AGENT, HeaderValue::from_str(pi_user_agent())?);
     Ok(headers)
+}
+
+/// The two ways noel authenticates a Google API request.
+pub(crate) enum GoogleAuth<'a> {
+    ApiKey(&'a str),
+    OAuth(&'a str),
 }
 
 pub(crate) fn google_body(config: &ProviderConfig, request: &ProviderRequest) -> Value {
@@ -174,6 +194,159 @@ pub(crate) fn google_default_thinking_budget(model_id: &str, level: &str) -> i64
     -1
 }
 
+/// Antigravity's licensed Code Assist backend (what the `agy` CLI talks
+/// to): `v1internal:generateContent` on `daily-cloudcode-pa.googleapis.com`,
+/// with the request wrapped in `request` and the Antigravity CLI's
+/// user-agent (which the service gates the license on).
+pub(crate) struct AntigravityProvider {
+    pub(crate) config: ProviderConfig,
+    pub(crate) client: reqwest::Client,
+}
+
+#[async_trait]
+impl Provider for AntigravityProvider {
+    async fn complete(&self, request: ProviderRequest) -> Result<Vec<StreamEvent>, ProviderError> {
+        let access_token = self.access_token()?;
+        let response = self
+            .client
+            .post(antigravity_url(&self.config, false))
+            .headers(antigravity_headers(&access_token)?)
+            .json(&antigravity_body(&self.config, &request))
+            .send()
+            .await?;
+        let body = error_for_status_with_body(response).await?.text().await?;
+        let value: Value = serde_json::from_str(&body)
+            .map_err(|_| ProviderError::InvalidResponse(body.clone()))?;
+        // The Code Assist envelope wraps the Gemini response in `response`.
+        let inner = value.get("response").cloned().unwrap_or(value.clone());
+        parse_google_response(inner)
+    }
+
+    async fn complete_streaming(
+        &self,
+        request: ProviderRequest,
+        on_event: &mut (dyn FnMut(StreamEvent) -> Result<(), ProviderError> + Send),
+    ) -> Result<(), ProviderError> {
+        let access_token = self.access_token()?;
+        let response = self
+            .client
+            .post(antigravity_url(&self.config, true))
+            .headers(antigravity_headers(&access_token)?)
+            .json(&antigravity_body(&self.config, &request))
+            .send()
+            .await?;
+        let response = error_for_status_with_body(response).await?;
+        let Some(body) = stream_sse::<AntigravitySseParser>(response, on_event).await? else {
+            return Ok(());
+        };
+        let value: Value = serde_json::from_str(&body)
+            .map_err(|_| ProviderError::InvalidResponse(body.clone()))?;
+        let inner = value.get("response").cloned().unwrap_or(value.clone());
+        let events = parse_google_response(inner)?;
+        emit_events(events, on_event)
+    }
+}
+
+impl AntigravityProvider {
+    fn access_token(&self) -> Result<String, ProviderError> {
+        match &self.config.auth {
+            ProviderAuth::AntigravityOAuth { access_token } => Ok(access_token.clone()),
+            _ => Err(ProviderError::MissingApiKey {
+                provider: self.config.model.provider.clone(),
+            }),
+        }
+    }
+}
+
+/// The Antigravity CLI's user-agent: the service returns 403
+/// `SUBSCRIPTION_REQUIRED` without it (verified 2026-11-29).
+const REFERENCE_ANTIGRAVITY_CLIENT: &str = "antigravity/cli/1.5.20 (aidev_client; os_type=linux; arch=amd64; cl=1031873201; auth_method=consumer)";
+
+pub(crate) fn antigravity_url(config: &ProviderConfig, stream: bool) -> String {
+    let base_url = resolve_env_placeholders(
+        config
+            .base_url
+            .as_deref()
+            .unwrap_or("https://daily-cloudcode-pa.googleapis.com"),
+    )
+    .unwrap_or_else(|_| "https://daily-cloudcode-pa.googleapis.com".to_string());
+    let trimmed = base_url.trim_end_matches('/');
+    if stream {
+        format!("{trimmed}/v1internal:streamGenerateContent?alt=sse")
+    } else {
+        format!("{trimmed}/v1internal:generateContent")
+    }
+}
+
+pub(crate) fn antigravity_headers(access_token: &str) -> Result<HeaderMap, ProviderError> {
+    let mut headers = HeaderMap::new();
+    headers.insert(
+        AUTHORIZATION,
+        HeaderValue::from_str(&format!("Bearer {access_token}"))?,
+    );
+    headers.insert(
+        USER_AGENT,
+        HeaderValue::from_static(REFERENCE_ANTIGRAVITY_CLIENT),
+    );
+    headers.insert(CONTENT_TYPE, HeaderValue::from_static("application/json"));
+    headers.insert(ACCEPT, HeaderValue::from_static("text/event-stream"));
+    Ok(headers)
+}
+
+/// The Code Assist envelope: `{model, request: {contents, ...}}`. The Gemini
+/// body conversion is reused inside `request`.
+pub(crate) fn antigravity_body(config: &ProviderConfig, request: &ProviderRequest) -> Value {
+    let mut body = serde_json::json!({
+        "model": config.model.id,
+        "request": google_body(config, request),
+    });
+    // The model inside the request is not the envelope's field.
+    if let Some(inner) = body.get_mut("request").and_then(Value::as_object_mut) {
+        inner.remove("model");
+    }
+    body
+}
+
+/// The streaming variant of Gemini's SSE parser, for the Code Assist
+/// envelope: each event's Gemini response sits under `response`.
+#[derive(Default)]
+pub(crate) struct AntigravitySseParser {
+    pub(crate) finish_reason: Option<String>,
+}
+
+impl SseParser for AntigravitySseParser {
+    fn parse_data(
+        &mut self,
+        data: &str,
+        on_event: &mut (dyn FnMut(StreamEvent) -> Result<(), ProviderError> + Send),
+    ) -> Result<(), ProviderError> {
+        let Ok(value) = serde_json::from_str::<Value>(data) else {
+            return Ok(());
+        };
+        let inner = value.get("response").cloned().unwrap_or(value);
+        if let Some(events) = parse_google_response_events(&inner) {
+            emit_events(events, on_event)?;
+        }
+        if let Some(reason) = inner
+            .pointer("/candidates/0/finishReason")
+            .and_then(Value::as_str)
+        {
+            self.finish_reason = Some(reason.to_owned());
+        }
+        Ok(())
+    }
+
+    fn finish(
+        self,
+        _on_event: &mut (dyn FnMut(StreamEvent) -> Result<(), ProviderError> + Send),
+    ) -> Result<String, ProviderError> {
+        google_finish_reason(
+            self.finish_reason.as_deref(),
+            "Antigravity stream ended without a finish reason",
+        )
+    }
+}
+
 pub(crate) struct GoogleVertexProvider {
     pub(crate) config: ProviderConfig,
     pub(crate) client: reqwest::Client,
@@ -182,12 +355,17 @@ pub(crate) struct GoogleVertexProvider {
 #[async_trait]
 impl Provider for GoogleVertexProvider {
     async fn complete(&self, request: ProviderRequest) -> Result<Vec<StreamEvent>, ProviderError> {
-        let api_key = self.api_key()?;
+        let auth = self.auth()?;
         let url = google_vertex_url(&self.config)?;
+        let GoogleAuth::ApiKey(api_key) = &auth else {
+            return Err(ProviderError::MissingApiKey {
+                provider: self.config.model.provider.clone(),
+            });
+        };
         let response = self
             .client
             .post(format!("{url}?key={api_key}"))
-            .headers(google_headers(&api_key)?)
+            .headers(google_headers(&auth)?)
             .json(&google_body(&self.config, &request))
             .send()
             .await?;
@@ -201,9 +379,9 @@ impl Provider for GoogleVertexProvider {
 }
 
 impl GoogleVertexProvider {
-    pub(crate) fn api_key(&self) -> Result<String, ProviderError> {
+    pub(crate) fn auth(&self) -> Result<GoogleAuth<'_>, ProviderError> {
         match &self.config.auth {
-            ProviderAuth::ApiKey(api_key) => Ok(api_key.clone()),
+            ProviderAuth::ApiKey(api_key) => Ok(GoogleAuth::ApiKey(api_key)),
             _ => Err(ProviderError::MissingApiKey {
                 provider: self.config.model.provider.clone(),
             }),

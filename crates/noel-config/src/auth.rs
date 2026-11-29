@@ -184,13 +184,25 @@ pub enum ResolvedAuth {
         expires: u64,
         account_id: Option<String>,
     },
+    GoogleOAuth {
+        access_token: String,
+        refresh_token: Option<String>,
+        expires: u64,
+    },
+    AntigravityOAuth {
+        access_token: String,
+        refresh_token: Option<String>,
+        expires: u64,
+    },
 }
 
 impl ResolvedAuth {
     pub fn refresh_token(&self) -> Option<&str> {
         match self {
             ResolvedAuth::ClaudeCodeOAuth { refresh_token, .. }
-            | ResolvedAuth::ChatGptOAuth { refresh_token, .. } => refresh_token.as_deref(),
+            | ResolvedAuth::ChatGptOAuth { refresh_token, .. }
+            | ResolvedAuth::GoogleOAuth { refresh_token, .. }
+            | ResolvedAuth::AntigravityOAuth { refresh_token, .. } => refresh_token.as_deref(),
             ResolvedAuth::ApiKey(_) => None,
         }
     }
@@ -200,7 +212,9 @@ impl ResolvedAuth {
     pub fn expires(&self) -> Option<u64> {
         match self {
             ResolvedAuth::ClaudeCodeOAuth { expires, .. }
-            | ResolvedAuth::ChatGptOAuth { expires, .. } => (*expires != 0).then_some(*expires),
+            | ResolvedAuth::ChatGptOAuth { expires, .. }
+            | ResolvedAuth::GoogleOAuth { expires, .. }
+            | ResolvedAuth::AntigravityOAuth { expires, .. } => (*expires != 0).then_some(*expires),
             ResolvedAuth::ApiKey(_) => None,
         }
     }
@@ -273,6 +287,8 @@ pub fn has_auth_for_provider(auth: &AuthData, provider: &str, account: Option<&s
 pub fn import_account_name(provider: &str) -> &'static str {
     match provider {
         "anthropic" => "claude-import",
+        "google" => "gemini-import",
+        "antigravity" => "agy-import",
         _ => "codex-import",
     }
 }
@@ -505,18 +521,28 @@ pub(crate) fn env_auth(provider: &str) -> Option<ResolvedAuth> {
                 account_id: read_non_empty_env("CHATGPT_ACCOUNT_ID"),
             }
         }),
+        "antigravity" => read_non_empty_env("ANTIGRAVITY_ACCESS_TOKEN").map(|access_token| {
+            ResolvedAuth::AntigravityOAuth {
+                access_token,
+                refresh_token: None,
+                expires: 0,
+            }
+        }),
         _ => env_api_key(provider).map(ResolvedAuth::ApiKey),
     }
 }
 
 pub(crate) fn login_auth(provider: &str) -> Option<ResolvedAuth> {
-    // Tests never read the developer's Claude Code or Codex login files.
+    // Tests never read the developer's Claude Code, Codex, or Gemini CLI
+    // login files.
     if test_isolation() {
         return None;
     }
     match provider {
         "anthropic" => read_claude_code_oauth(),
         "openai-codex" => read_codex_chatgpt_oauth(),
+        "google" => read_gemini_cli_oauth(),
+        "antigravity" => read_antigravity_cli_oauth(),
         _ => None,
     }
 }
@@ -539,6 +565,16 @@ pub(crate) fn oauth_for_provider(
             refresh_token,
             expires,
             account_id,
+        },
+        "google" => ResolvedAuth::GoogleOAuth {
+            access_token,
+            refresh_token,
+            expires,
+        },
+        "antigravity" => ResolvedAuth::AntigravityOAuth {
+            access_token,
+            refresh_token,
+            expires,
         },
         _ => ResolvedAuth::ApiKey(access_token),
     }
@@ -622,4 +658,140 @@ pub fn jwt_exp_claim(token: &str) -> Option<u64> {
     let payload = URL_SAFE_NO_PAD.decode(parts[1]).ok()?;
     let payload = serde_json::from_slice::<serde_json::Value>(&payload).ok()?;
     payload.get("exp").and_then(serde_json::Value::as_u64)
+}
+
+/// The Gemini CLI's cached OAuth credentials (`~/.gemini/
+/// oauth_creds.json`): the `google-auth-library` `Credentials` shape, stored
+/// 0600. Imported read-only, like the Claude Code and Codex logins.
+#[derive(Debug, Deserialize)]
+pub(crate) struct GeminiCliOAuthFile {
+    #[serde(default)]
+    access_token: Option<String>,
+    #[serde(default)]
+    refresh_token: Option<String>,
+    #[serde(default)]
+    expiry_date: Option<u64>,
+}
+
+pub(crate) fn read_gemini_cli_oauth() -> Option<ResolvedAuth> {
+    let path = home_dir().ok()?.join(".gemini").join("oauth_creds.json");
+    read_gemini_cli_oauth_from_path(&path)
+}
+
+pub(crate) fn read_gemini_cli_oauth_from_path(path: &Path) -> Option<ResolvedAuth> {
+    let credentials = read_optional_json::<GeminiCliOAuthFile>(path)
+        .ok()
+        .flatten()?;
+    let access_token = non_empty(credentials.access_token)?;
+    Some(ResolvedAuth::GoogleOAuth {
+        access_token,
+        refresh_token: non_empty(credentials.refresh_token),
+        // google-auth-library writes `expiry_date` in milliseconds since the
+        // epoch (a Date's getTime()).
+        expires: credentials
+            .expiry_date
+            .map(|millis| millis / 1000)
+            .unwrap_or(0),
+    })
+}
+
+/// The Antigravity CLI's login file (`~/.gemini/antigravity-cli/
+/// antigravity-oauth-token`): the shape `agy` and Codewire both write, with
+/// `token.expiry` an RFC 3339 timestamp.
+#[derive(Debug, Deserialize)]
+pub(crate) struct AntigravityCliOAuthFile {
+    token: Option<AntigravityCliToken>,
+}
+
+#[derive(Debug, Deserialize)]
+pub(crate) struct AntigravityCliToken {
+    access_token: String,
+    #[serde(default)]
+    refresh_token: Option<String>,
+    #[serde(default)]
+    expiry: Option<String>,
+}
+
+pub(crate) fn read_antigravity_cli_oauth() -> Option<ResolvedAuth> {
+    let path = home_dir()
+        .ok()?
+        .join(".gemini")
+        .join("antigravity-cli")
+        .join("antigravity-oauth-token");
+    read_antigravity_cli_oauth_from_path(&path)
+}
+
+pub(crate) fn read_antigravity_cli_oauth_from_path(path: &Path) -> Option<ResolvedAuth> {
+    let file = read_optional_json::<AntigravityCliOAuthFile>(path)
+        .ok()
+        .flatten()?;
+    let token = file.token?;
+    if token.access_token.trim().is_empty() {
+        return None;
+    }
+    Some(ResolvedAuth::AntigravityOAuth {
+        access_token: token.access_token,
+        refresh_token: non_empty(token.refresh_token),
+        // RFC 3339 with a timezone; the seconds since the epoch.
+        expires: token
+            .expiry
+            .as_deref()
+            .and_then(rfc3339_to_unix)
+            .unwrap_or(0),
+    })
+}
+
+/// The whole seconds of an RFC 3339 timestamp, without pulling a time
+/// crate in: `YYYY-MM-DDTHH:MM:SS[.frac]±HH:MM` (or `Z`).
+fn rfc3339_to_unix(value: &str) -> Option<u64> {
+    let bytes = value.as_bytes();
+    if bytes.len() < 20 {
+        return None;
+    }
+    let year: i64 = value.get(0..4)?.parse().ok()?;
+    let month: u64 = value.get(5..7)?.parse().ok()?;
+    let day: u64 = value.get(8..10)?.parse().ok()?;
+    let hour: i64 = value.get(11..13)?.parse().ok()?;
+    let minute: i64 = value.get(14..16)?.parse().ok()?;
+    let second: i64 = value.get(17..19)?.parse().ok()?;
+    if !(1..=12).contains(&month) || !(1..=31).contains(&day) {
+        return None;
+    }
+    // days from civil (Howard Hinnant's algorithm)
+    let (y, m) = if month <= 2 {
+        (year - 1, month + 9)
+    } else {
+        (year, month - 3)
+    };
+    let month = m as i64;
+    let day = day as i64;
+    let era = if y >= 0 { y } else { y - 399 } / 400;
+    let yoe = y - era * 400;
+    let doy = (153 * month + 2) / 5 + day - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    let days = era * 146097 + doe - 719468;
+    let mut seconds = days * 86400 + hour * 3600 + minute * 60 + second;
+    // timezone; a fractional part is dropped first
+    let tail = &value[19..];
+    let tail = if let Some(fraction) = tail.strip_prefix('.') {
+        // the fraction runs to the timezone marker
+        let end = fraction
+            .find(['+', '-', 'Z'])
+            .map(|index| 1 + index)
+            .unwrap_or(fraction.len());
+        &tail[end..]
+    } else {
+        tail
+    };
+    if let Some(offset) = tail.strip_prefix('+').or_else(|| tail.strip_prefix('-')) {
+        let oh: i64 = offset.get(0..2)?.parse().ok()?;
+        let om: i64 = offset.get(3..5)?.parse().ok()?;
+        let sign = if tail.starts_with('-') { -1 } else { 1 };
+        seconds -= sign * (oh * 3600 + om * 60);
+    } else if tail.starts_with('Z') {
+        // UTC
+    } else {
+        return None;
+    }
+    u64::try_from(seconds).ok()
 }

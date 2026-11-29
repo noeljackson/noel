@@ -58,6 +58,16 @@ pub(crate) async fn run_auth_login(args: &[String]) -> Result<()> {
         ("anthropic", None) => {
             return run_claude_login(&config_paths(cwd, None)?, &account).await
         }
+        // A Google login is a Gemini API token; an AI Studio API key serves
+        // the same endpoint and stays the API-key path.
+        ("google", None) => {
+            return run_google_login(&config_paths(cwd, None)?, &account).await
+        }
+        // An Antigravity login is the licensed AI Code token `agy` itself
+        // uses; Google's consent screen names the Antigravity app.
+        ("antigravity", None) => {
+            return run_antigravity_login(&config_paths(cwd, None)?, &account).await
+        }
         _ => {}
     }
     let key = match api_key {
@@ -76,7 +86,7 @@ pub(crate) async fn run_auth_login(args: &[String]) -> Result<()> {
             })
             .ok_or_else(|| {
                 anyhow!(
-                    "usage: noel login {provider} --api-key <key|env:VAR|-> (OAuth login is available for: openai-codex, anthropic)"
+                    "usage: noel login {provider} --api-key <key|env:VAR|-> (OAuth login is available for: google, antigravity, openai-codex, anthropic)"
                 )
             })?,
     };
@@ -198,6 +208,12 @@ pub(crate) async fn run_tui_login(
             "anthropic" => {
                 run_claude_login_opened(&config_paths(cwd, None)?, account).await?;
             }
+            "google" => {
+                run_google_login_opened(&config_paths(cwd, None)?, account).await?;
+            }
+            "antigravity" => {
+                run_antigravity_login_opened(&config_paths(cwd, None)?, account).await?;
+            }
             _ => run_api_key_login_interactive(&auth_path, provider, account).await?,
         }
         Ok(format!("logged in {provider} as account {account}"))
@@ -298,7 +314,171 @@ pub(crate) async fn run_claude_login_opened(paths: &ConfigPaths, account: &str) 
     Ok(())
 }
 
-/// An API-key login read from the plain terminal (the `--api-key -` path).
+/// The Google login, as the CLI runs it: prints the sign-in URL, the user
+/// pastes the authorization code or the landing page's URL.
+pub(crate) async fn run_google_login(paths: &ConfigPaths, account: &str) -> Result<()> {
+    let client = login_http_client();
+    let tokens = tokio::time::timeout(
+        oauth_login::LOGIN_TIMEOUT,
+        oauth_login::run_google_pkce_login(
+            &client,
+            oauth_refresh::GOOGLE_TOKEN_URL,
+            oauth_refresh::GOOGLE_CLIENT_ID,
+            oauth_refresh::GOOGLE_CLIENT_SECRET,
+            |url| {
+                println!("open this URL and sign in with your Google account:");
+                println!("{url}");
+                println!("after signing in, paste the authorization code, or the full URL of the page you land on: ");
+                let mut input = String::new();
+                io::stdin().read_line(&mut input)?;
+                Ok(input)
+            },
+        ),
+    )
+    .await
+    .map_err(|_| anyhow!("login timed out after 15 minutes"))??;
+    store_google_login(paths, account, tokens).await
+}
+
+/// [`run_google_login`] with the browser opened on the authorize URL: the
+/// TUI's `/login google`.
+pub(crate) async fn run_google_login_opened(paths: &ConfigPaths, account: &str) -> Result<()> {
+    let client = login_http_client();
+    let tokens = tokio::time::timeout(
+        oauth_login::LOGIN_TIMEOUT,
+        oauth_login::run_google_pkce_login(
+            &client,
+            oauth_refresh::GOOGLE_TOKEN_URL,
+            oauth_refresh::GOOGLE_CLIENT_ID,
+            oauth_refresh::GOOGLE_CLIENT_SECRET,
+            |url| {
+                open_browser(url);
+                println!("opening the sign-in page (copy it if no browser opened):");
+                println!("{url}");
+                println!("after signing in, paste the authorization code, or the full URL of the page you land on: ");
+                let mut input = String::new();
+                io::stdin().read_line(&mut input)?;
+                Ok(input)
+            },
+        ),
+    )
+    .await
+    .map_err(|_| anyhow!("login timed out after 15 minutes"))??;
+    store_google_login(paths, account, tokens).await
+}
+
+async fn store_google_login(
+    paths: &ConfigPaths,
+    account: &str,
+    tokens: oauth_login::LoginTokens,
+) -> Result<()> {
+    let replaced = noel_config::update_auth_file(&paths.auth_path, |auth| {
+        let replaced = auth.credential("google", account).is_some();
+        auth.insert(
+            "google",
+            account,
+            AuthCredential::OAuth {
+                access_token: tokens.access_token.clone(),
+                refresh_token: tokens.refresh_token.clone(),
+                expires: tokens.expires,
+                account_id: None,
+            },
+        );
+        replaced
+    })?;
+    println!(
+        "logged in as account {account}{}",
+        if replaced {
+            " (replaced existing login)"
+        } else {
+            ""
+        }
+    );
+    Ok(())
+}
+
+/// The Antigravity login, as the CLI runs it: prints the sign-in URL, the
+/// user pastes the code, the callback URL, or `code#state`.
+pub(crate) async fn run_antigravity_login(paths: &ConfigPaths, account: &str) -> Result<()> {
+    let client = login_http_client();
+    let tokens = tokio::time::timeout(
+        oauth_login::LOGIN_TIMEOUT,
+        oauth_login::run_antigravity_pkce_login(
+            &client,
+            oauth_refresh::GOOGLE_TOKEN_URL,
+            oauth_refresh::ANTIGRAVITY_CLIENT_ID,
+            oauth_refresh::ANTIGRAVITY_CLIENT_SECRET,
+            |url| {
+                println!("open this URL and sign in with your Google account:");
+                println!("{url}");
+                println!("after signing in, paste the authorization code, the callback URL, or code#state: ");
+                let mut input = String::new();
+                io::stdin().read_line(&mut input)?;
+                Ok(input)
+            },
+        ),
+    )
+    .await
+    .map_err(|_| anyhow!("login timed out after 15 minutes"))??;
+    store_antigravity_login(paths, account, tokens).await
+}
+
+/// [`run_antigravity_login`] with the browser opened on the authorize URL:
+/// the TUI's `/login antigravity`.
+pub(crate) async fn run_antigravity_login_opened(paths: &ConfigPaths, account: &str) -> Result<()> {
+    let client = login_http_client();
+    let tokens = tokio::time::timeout(
+        oauth_login::LOGIN_TIMEOUT,
+        oauth_login::run_antigravity_pkce_login(
+            &client,
+            oauth_refresh::GOOGLE_TOKEN_URL,
+            oauth_refresh::ANTIGRAVITY_CLIENT_ID,
+            oauth_refresh::ANTIGRAVITY_CLIENT_SECRET,
+            |url| {
+                open_browser(url);
+                println!("opening the sign-in page (copy it if no browser opened):");
+                println!("{url}");
+                println!("after signing in, paste the authorization code, the callback URL, or code#state: ");
+                let mut input = String::new();
+                io::stdin().read_line(&mut input)?;
+                Ok(input)
+            },
+        ),
+    )
+    .await
+    .map_err(|_| anyhow!("login timed out after 15 minutes"))??;
+    store_antigravity_login(paths, account, tokens).await
+}
+
+async fn store_antigravity_login(
+    paths: &ConfigPaths,
+    account: &str,
+    tokens: oauth_login::LoginTokens,
+) -> Result<()> {
+    let replaced = noel_config::update_auth_file(&paths.auth_path, |auth| {
+        let replaced = auth.credential("antigravity", account).is_some();
+        auth.insert(
+            "antigravity",
+            account,
+            AuthCredential::OAuth {
+                access_token: tokens.access_token.clone(),
+                refresh_token: tokens.refresh_token.clone(),
+                expires: tokens.expires,
+                account_id: None,
+            },
+        );
+        replaced
+    })?;
+    println!(
+        "logged in as account {account}{}",
+        if replaced {
+            " (replaced existing login)"
+        } else {
+            ""
+        }
+    );
+    Ok(())
+}
 pub(crate) async fn run_api_key_login_interactive(
     auth_path: &Path,
     provider: &str,

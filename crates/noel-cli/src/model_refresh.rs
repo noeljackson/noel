@@ -474,7 +474,9 @@ pub(crate) fn anthropic_model_headers(auth: &ResolvedAuth) -> Result<HeaderMap> 
                 HeaderValue::from_static("oauth-2025-04-20"),
             );
         }
-        ResolvedAuth::ChatGptOAuth { .. } => {
+        ResolvedAuth::ChatGptOAuth { .. }
+        | ResolvedAuth::GoogleOAuth { .. }
+        | ResolvedAuth::AntigravityOAuth { .. } => {
             return Err(anyhow!("unsupported Anthropic auth type"));
         }
     }

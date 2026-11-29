@@ -12,6 +12,11 @@ use crate::oauth_refresh::{CLAUDE_CLIENT_ID, CODEX_CLIENT_ID};
 pub const CODEX_ISSUER: &str = "https://auth.openai.com";
 pub const CLAUDE_AUTHORIZE_URL: &str = "https://platform.claude.com/oauth/authorize";
 pub const CLAUDE_MANUAL_REDIRECT_URI: &str = "https://platform.claude.com/oauth/code/callback";
+pub const GOOGLE_AUTHORIZE_URL: &str = "https://accounts.google.com/o/oauth2/v2/auth";
+/// The out-of-band redirect the Gemini CLI uses for its no-browser login
+/// (`authWithUserCode` in `code_assist/oauth2.ts`): Google's authorization
+/// page shows the code for it instead of redirecting.
+pub const GOOGLE_MANUAL_REDIRECT_URI: &str = "https://codeassist.google.com/authcode";
 
 const CLAUDE_SCOPES: [&str; 5] = [
     "org:create_api_key",
@@ -20,6 +25,33 @@ const CLAUDE_SCOPES: [&str; 5] = [
     "user:sessions:claude_code",
     "user:mcp_servers",
 ];
+
+/// The Gemini CLI's scope set (OAUTH_SCOPE in `code_assist/oauth2.ts`):
+/// `cloud-platform` carries the Gemini API, the two userinfo scopes make
+/// the account chooser show the signed-in address.
+const GOOGLE_SCOPES: [&str; 3] = [
+    "https://www.googleapis.com/auth/cloud-platform",
+    "https://www.googleapis.com/auth/userinfo.email",
+    "https://www.googleapis.com/auth/userinfo.profile",
+];
+
+/// The scopes Antigravity's client requests (as `agy` 1.5.17 does, and
+/// Codewire's #6555 pins): cloud-platform carries the licensed Code Assist
+/// inference, the rest identify the account and feed the Antigravity
+/// services' logging/experiment scopes.
+const ANTIGRAVITY_SCOPES: [&str; 7] = [
+    "https://www.googleapis.com/auth/cloud-platform",
+    "https://www.googleapis.com/auth/userinfo.email",
+    "https://www.googleapis.com/auth/userinfo.profile",
+    "https://www.googleapis.com/auth/cclog",
+    "https://www.googleapis.com/auth/experimentsandconfigs",
+    "https://www.googleapis.com/auth/aicode",
+    "openid",
+];
+
+/// Antigravity's public installed-app client, the one `agy` itself uses.
+pub const ANTIGRAVITY_AUTHORIZE_URL: &str = "https://accounts.google.com/o/oauth2/v2/auth";
+pub const ANTIGRAVITY_REDIRECT_URI: &str = "https://antigravity.google/oauth-callback";
 
 pub const LOGIN_TIMEOUT: Duration = Duration::from_secs(15 * 60);
 
@@ -236,6 +268,121 @@ pub fn parse_pasted_code(input: &str, expected_state: &str) -> Result<String> {
     Ok(code.trim().to_string())
 }
 
+pub fn google_authorize_url(client_id: &str, code_challenge: &str, state: &str) -> String {
+    format!(
+        "{}?client_id={}&response_type=code&redirect_uri={}&scope={}&code_challenge={}&code_challenge_method=S256&state={}&access_type=offline&prompt=consent",
+        GOOGLE_AUTHORIZE_URL,
+        percent_encode(client_id),
+        percent_encode(GOOGLE_MANUAL_REDIRECT_URI),
+        percent_encode(&GOOGLE_SCOPES.join(" ")),
+        percent_encode(code_challenge),
+        percent_encode(state),
+    )
+}
+
+/// The pasted value is either the authorization code alone, or the whole
+/// URL of the page Google lands on (`...authcode?state=...&code=...`, or
+/// `...authcode#state=...&code=...`, Google's out-of-band page uses the
+/// fragment). A mismatched state fails the login.
+pub fn parse_google_pasted_code(input: &str, expected_state: &str) -> Result<String> {
+    let trimmed = input.trim();
+    let (code, state) = if let Some(code) = trimmed.strip_prefix("http") {
+        let url = code.trim();
+        let (path, query) = url
+            .split_once('?')
+            .or_else(|| url.split_once('#'))
+            .ok_or_else(|| anyhow!("invalid input: paste the authorization code, or the full URL of the page you land on"))?;
+        if !path.contains("codeassist.google.com/authcode")
+            && !path
+                .split('/')
+                .next_back()
+                .is_some_and(|segment| segment.contains("authcode"))
+        {
+            return Err(anyhow!(
+                "pasted URL is not the sign-in result page; paste the code shown on it, or the full URL of the page you land on"
+            ));
+        }
+        let code = query_param(query, "code")
+            .ok_or_else(|| anyhow!("pasted URL has no authorization code in it"))?;
+        let state =
+            query_param(query, "state").ok_or_else(|| anyhow!("pasted URL has no state in it"))?;
+        (code, state)
+    } else {
+        // The Gemini CLI's manual page shows a bare code; no state travels
+        // with it, so none is checked.
+        return Ok(trimmed.to_string());
+    };
+    if state != expected_state {
+        return Err(anyhow!(
+            "pasted code does not match this login session (state mismatch); restart login and copy the full URL"
+        ));
+    }
+    Ok(code)
+}
+
+/// One `key=value` pair of a query or fragment string, URL-decoded.
+fn query_param(query: &str, name: &str) -> Option<String> {
+    query.split('&').find_map(|pair| {
+        let (key, value) = pair.split_once('=')?;
+        (key == name).then(|| percent_decode(value))
+    })
+}
+
+fn percent_decode(value: &str) -> String {
+    let bytes = value.as_bytes();
+    let mut decoded = Vec::with_capacity(bytes.len());
+    let mut index = 0;
+    while index < bytes.len() {
+        if bytes[index] == b'%' && index + 2 < bytes.len() {
+            let hex = String::from_utf8_lossy(&bytes[index + 1..index + 3]).to_string();
+            let byte = u8::from_str_radix(&hex, 16).unwrap_or(b'%');
+            decoded.push(byte);
+            index += 3;
+        } else {
+            decoded.push(bytes[index]);
+            index += 1;
+        }
+    }
+    String::from_utf8_lossy(&decoded).to_string()
+}
+
+/// The pasted value is the raw code Google shows on the callback page, the
+/// callback URL (`https://antigravity.google/oauth-callback?code=...`), or
+/// `code#state`. A mismatched state fails the login.
+pub fn parse_antigravity_pasted_code(input: &str, expected_state: &str) -> Result<String> {
+    let trimmed = input.trim();
+    let (code, state) = if let Some(code) = trimmed.strip_prefix("http") {
+        let url = code.trim();
+        let (path, query) = url.split_once('?').ok_or_else(|| {
+            anyhow!("invalid input: paste the authorization code, the callback URL, or code#state")
+        })?;
+        if !path.contains("antigravity.google/oauth-callback") {
+            return Err(anyhow!(
+                "pasted URL is not the Antigravity sign-in callback; paste the code shown on it, or the callback URL"
+            ));
+        }
+        let code = query_param(query, "code")
+            .ok_or_else(|| anyhow!("pasted URL has no authorization code in it"))?;
+        let state = query_param(query, "state");
+        (code, state)
+    } else if let Some((code, state)) = trimmed.split_once('#') {
+        (code.to_string(), Some(state.to_string()))
+    } else {
+        (trimmed.to_string(), None)
+    };
+    if code.trim().is_empty() {
+        return Err(anyhow!("the pasted code is empty"));
+    }
+    if let Some(state) = state
+        && state.trim() != expected_state
+    {
+        return Err(anyhow!(
+            "pasted code does not match this login session (state mismatch); restart login and copy the full code"
+        ));
+    }
+    Ok(code.trim().to_string())
+}
+
 #[derive(Debug, Deserialize)]
 pub struct ClaudeTokenResponse {
     access_token: String,
@@ -375,6 +522,167 @@ where
             .unwrap_or(0),
         account_id: None,
     })
+}
+
+/// Google's token response (`oauth2.googleapis.com/token`): an OAuth 2.0
+/// error body on failure, `access_token`/`refresh_token`/`expires_in` on
+/// success.
+#[derive(Debug, Deserialize)]
+pub struct GoogleTokenResponse {
+    pub access_token: String,
+    #[serde(default)]
+    pub refresh_token: Option<String>,
+    #[serde(default)]
+    pub expires_in: Option<u64>,
+    #[serde(default)]
+    pub error: Option<String>,
+    #[serde(default)]
+    pub error_description: Option<String>,
+}
+
+pub async fn google_exchange_code(
+    client: &reqwest::Client,
+    token_url: &str,
+    client_id: &str,
+    client_secret: &str,
+    redirect_uri: &str,
+    code: &str,
+    code_verifier: &str,
+) -> Result<GoogleTokenResponse> {
+    let response = client
+        .post(token_url)
+        .form(&[
+            ("client_id", client_id),
+            ("client_secret", client_secret),
+            ("code", code),
+            ("code_verifier", code_verifier),
+            ("grant_type", "authorization_code"),
+            ("redirect_uri", redirect_uri),
+        ])
+        .send()
+        .await
+        .context("google token exchange failed")?;
+    let status = response.status();
+    let body = response.text().await.unwrap_or_default();
+    if !status.is_success() {
+        return Err(anyhow!(
+            "google token exchange failed with status {status}: {body}"
+        ));
+    }
+    let tokens: GoogleTokenResponse =
+        serde_json::from_str(&body).map_err(|error| anyhow!("invalid token response: {error}"))?;
+    if let Some(error) = tokens.error {
+        return Err(anyhow!(
+            "google token exchange failed: {error} ({})",
+            tokens.error_description.as_deref().unwrap_or("no details")
+        ));
+    }
+    Ok(tokens)
+}
+
+/// The Google login: a PKCE authorization URL opened in the browser, the
+/// code (or the landing page's URL) pasted back, exchanged with the
+/// Gemini CLI's public client credentials. The access token expires within
+/// the hour; the refresh token outlives it, and `noel auth` rotates it.
+pub async fn run_google_pkce_login<F>(
+    client: &reqwest::Client,
+    token_url: &str,
+    client_id: &str,
+    client_secret: &str,
+    read_code: F,
+) -> Result<LoginTokens>
+where
+    F: FnOnce(&str) -> Result<String>,
+{
+    let pkce = generate_pkce();
+    let state = generate_state();
+    let url = google_authorize_url(client_id, &pkce.challenge, &state);
+    let pasted = read_code(&url)?;
+    if pasted.trim().is_empty() {
+        return Err(anyhow!("no authorization code was pasted"));
+    }
+    let code = parse_google_pasted_code(&pasted, &state)?;
+    let tokens = google_exchange_code(
+        client,
+        token_url,
+        client_id,
+        client_secret,
+        GOOGLE_MANUAL_REDIRECT_URI,
+        &code,
+        &pkce.verifier,
+    )
+    .await?;
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|duration| duration.as_secs())
+        .unwrap_or_default();
+    Ok(LoginTokens {
+        access_token: tokens.access_token,
+        refresh_token: tokens.refresh_token,
+        expires: tokens
+            .expires_in
+            .map(|seconds| now.saturating_add(seconds))
+            .unwrap_or(0),
+        account_id: None,
+    })
+}
+
+/// The Antigravity login: the same PKCE paste-code flow as the Google one,
+/// with Antigravity's client and scopes, so the token carries the licensed
+/// `aicode` entitlements. Google's consent screen shows the Antigravity app.
+pub async fn run_antigravity_pkce_login<F>(
+    client: &reqwest::Client,
+    token_url: &str,
+    client_id: &str,
+    client_secret: &str,
+    read_code: F,
+) -> Result<LoginTokens>
+where
+    F: FnOnce(&str) -> Result<String>,
+{
+    let pkce = generate_pkce();
+    let state = generate_state();
+    let url = antigravity_authorize_url(client_id, &pkce.challenge, &state);
+    let pasted = read_code(&url)?;
+    if pasted.trim().is_empty() {
+        return Err(anyhow!("no authorization code was pasted"));
+    }
+    let code = parse_antigravity_pasted_code(&pasted, &state)?;
+    let tokens = google_exchange_code(
+        client,
+        token_url,
+        client_id,
+        client_secret,
+        ANTIGRAVITY_REDIRECT_URI,
+        &code,
+        &pkce.verifier,
+    )
+    .await?;
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|duration| duration.as_secs())
+        .unwrap_or_default();
+    Ok(LoginTokens {
+        access_token: tokens.access_token,
+        refresh_token: tokens.refresh_token,
+        expires: tokens
+            .expires_in
+            .map(|seconds| now.saturating_add(seconds))
+            .unwrap_or(0),
+        account_id: None,
+    })
+}
+
+fn antigravity_authorize_url(client_id: &str, code_challenge: &str, state: &str) -> String {
+    format!(
+        "{}?client_id={}&response_type=code&redirect_uri={}&scope={}&code_challenge={}&code_challenge_method=S256&state={}&access_type=offline&prompt=consent",
+        ANTIGRAVITY_AUTHORIZE_URL,
+        percent_encode(client_id),
+        percent_encode(ANTIGRAVITY_REDIRECT_URI),
+        percent_encode(&ANTIGRAVITY_SCOPES.join(" ")),
+        percent_encode(code_challenge),
+        percent_encode(state),
+    )
 }
 
 #[cfg(test)]
@@ -695,6 +1003,277 @@ pub(crate) mod tests {
         );
         assert!(
             request.contains("\"grant_type\":\"authorization_code\""),
+            "{request}"
+        );
+    }
+
+    #[tokio::test]
+    async fn google_authorize_url_matches_gemini_cli_parameters() {
+        let url = google_authorize_url("client-id-1", "challenge-1", "state-1");
+        assert!(
+            url.starts_with("https://accounts.google.com/o/oauth2/v2/auth?"),
+            "{url}"
+        );
+        assert!(url.contains("client_id=client-id-1"), "{url}");
+        assert!(url.contains("response_type=code"), "{url}");
+        assert!(
+            url.contains("redirect_uri=https%3A%2F%2Fcodeassist.google.com%2Fauthcode"),
+            "{url}"
+        );
+        assert!(
+            url.contains(
+                "scope=https%3A%2F%2Fwww.googleapis.com%2Fauth%2Fcloud-platform%20https%3A%2F%2Fwww.googleapis.com%2Fauth%2Fuserinfo.email%20https%3A%2F%2Fwww.googleapis.com%2Fauth%2Fuserinfo.profile"
+            ),
+            "{url}"
+        );
+        assert!(url.contains("code_challenge=challenge-1"), "{url}");
+        assert!(url.contains("code_challenge_method=S256"), "{url}");
+        assert!(url.contains("state=state-1"), "{url}");
+        assert!(url.contains("access_type=offline"), "{url}");
+        assert!(url.contains("prompt=consent"), "{url}");
+    }
+
+    #[test]
+    fn parse_google_pasted_code_takes_code_url_and_raw() {
+        // The bare code the Gemini CLI's manual page shows.
+        assert_eq!(
+            parse_google_pasted_code("4/0Aabc-def", "state-1").expect("bare"),
+            "4/0Aabc-def"
+        );
+        // The full landing page URL, query form.
+        assert_eq!(
+            parse_google_pasted_code(
+                "https://codeassist.google.com/authcode?state=state-1&code=4%2F0Aabc-def",
+                "state-1"
+            )
+            .expect("query url"),
+            "4/0Aabc-def"
+        );
+        // Fragment form, and a trailing slash before the query.
+        assert_eq!(
+            parse_google_pasted_code(
+                "https://codeassist.google.com/authcode/#state=state-1&code=4%2F0Aabc-def",
+                "state-1"
+            )
+            .expect("fragment url"),
+            "4/0Aabc-def"
+        );
+        // A state mismatch fails instead of logging the wrong session in.
+        let mismatch = parse_google_pasted_code(
+            "https://codeassist.google.com/authcode?state=other&code=4%2F0Aabc-def",
+            "state-1",
+        )
+        .expect_err("mismatch");
+        assert!(
+            mismatch.to_string().contains("state mismatch"),
+            "{mismatch}"
+        );
+        // A URL that is not the sign-in result page is refused.
+        let wrong_page = parse_google_pasted_code(
+            "https://example.com/?code=4%2F0Aabc&state=state-1",
+            "state-1",
+        )
+        .expect_err("wrong page");
+        assert!(
+            wrong_page
+                .to_string()
+                .contains("not the sign-in result page"),
+            "{wrong_page}"
+        );
+    }
+
+    #[tokio::test]
+    async fn google_exchange_posts_form_with_verifier_and_secret() {
+        let stub = spawn_stub(vec![(
+            200,
+            r#"{"access_token":"ya29.access","refresh_token":"google-refresh","expires_in":3600}"#,
+        )]);
+        let client = reqwest::Client::new();
+        let tokens = google_exchange_code(
+            &client,
+            &stub.url,
+            "client-id-1",
+            "client-secret-1",
+            GOOGLE_MANUAL_REDIRECT_URI,
+            "code-1",
+            "verifier-1",
+        )
+        .await
+        .expect("exchange");
+        assert_eq!(tokens.access_token, "ya29.access");
+        assert_eq!(tokens.refresh_token.as_deref(), Some("google-refresh"));
+        assert_eq!(tokens.expires_in, Some(3600));
+        let requests = stub.requests.lock().expect("requests lock");
+        let request = &requests[0];
+        // Google takes a form, not the JSON the Claude exchange posts.
+        assert!(
+            request.contains("grant_type=authorization_code"),
+            "{request}"
+        );
+        assert!(request.contains("code=code-1"), "{request}");
+        assert!(request.contains("code_verifier=verifier-1"), "{request}");
+        assert!(
+            request.contains("redirect_uri=https%3A%2F%2Fcodeassist.google.com%2Fauthcode"),
+            "{request}"
+        );
+        assert!(request.contains("client_id=client-id-1"), "{request}");
+        assert!(
+            request.contains("client_secret=client-secret-1"),
+            "{request}"
+        );
+    }
+
+    #[tokio::test]
+    async fn google_login_stores_refresh_and_expiry() {
+        let stub = spawn_stub(vec![(
+            200,
+            r#"{"access_token":"ya29.access","refresh_token":"google-refresh","expires_in":3600}"#,
+        )]);
+        let client = reqwest::Client::new();
+        let tokens = run_google_pkce_login(
+            &client,
+            &stub.url,
+            "client-id-1",
+            "client-secret-1",
+            |url| {
+                // The URL is printed for the user; the paste is the landing
+                // page's URL with the flow's own state in it.
+                let state = query_param(
+                    url.split_once('?')
+                        .map(|(_, query)| query)
+                        .unwrap_or_default(),
+                    "state",
+                )
+                .expect("state in url");
+                Ok(format!(
+                    "https://codeassist.google.com/authcode?state={state}&code=4%2F0Aabc-def"
+                ))
+            },
+        )
+        .await
+        .expect("login");
+        assert_eq!(tokens.access_token, "ya29.access");
+        assert_eq!(tokens.refresh_token.as_deref(), Some("google-refresh"));
+        assert!(tokens.expires > 0, "expires set from expires_in");
+        let requests = stub.requests.lock().expect("requests lock");
+        assert!(
+            requests[0].contains("code=4%2F0Aabc-def"),
+            "{}",
+            requests[0]
+        );
+    }
+
+    #[test]
+    fn antigravity_authorize_url_matches_agy_parameters() {
+        let url = antigravity_authorize_url("client-id-1", "challenge-1", "state-1");
+        assert!(
+            url.starts_with("https://accounts.google.com/o/oauth2/v2/auth?"),
+            "{url}"
+        );
+        assert!(url.contains("client_id=client-id-1"), "{url}");
+        assert!(
+            url.contains("redirect_uri=https%3A%2F%2Fantigravity.google%2Foauth-callback"),
+            "{url}"
+        );
+        assert!(
+            url.contains(
+                "scope=https%3A%2F%2Fwww.googleapis.com%2Fauth%2Fcloud-platform%20https%3A%2F%2Fwww.googleapis.com%2Fauth%2Fuserinfo.email%20https%3A%2F%2Fwww.googleapis.com%2Fauth%2Fuserinfo.profile%20https%3A%2F%2Fwww.googleapis.com%2Fauth%2Fcclog%20https%3A%2F%2Fwww.googleapis.com%2Fauth%2Fexperimentsandconfigs%20https%3A%2F%2Fwww.googleapis.com%2Fauth%2Faicode%20openid"
+            ),
+            "{url}"
+        );
+        assert!(url.contains("code_challenge=challenge-1"), "{url}");
+        assert!(url.contains("state=state-1"), "{url}");
+        assert!(url.contains("access_type=offline"), "{url}");
+        assert!(url.contains("prompt=consent"), "{url}");
+    }
+
+    #[test]
+    fn parse_antigravity_pasted_code_takes_code_url_and_fragment() {
+        // The raw code Google shows on the callback page.
+        assert_eq!(
+            parse_antigravity_pasted_code("4/0Aabc-def", "state-1").expect("raw"),
+            "4/0Aabc-def"
+        );
+        // The callback URL with state.
+        assert_eq!(
+            parse_antigravity_pasted_code(
+                "https://antigravity.google/oauth-callback?code=4%2F0Aabc-def&state=state-1",
+                "state-1"
+            )
+            .expect("callback url"),
+            "4/0Aabc-def"
+        );
+        // `code#state` with a matching state.
+        assert_eq!(
+            parse_antigravity_pasted_code("4/0Aabc-def#state-1", "state-1").expect("fragment"),
+            "4/0Aabc-def"
+        );
+        // A mismatched state fails.
+        let mismatch = parse_antigravity_pasted_code(
+            "https://antigravity.google/oauth-callback?code=4%2F0Aabc&state=other",
+            "state-1",
+        )
+        .expect_err("mismatch");
+        assert!(
+            mismatch.to_string().contains("state mismatch"),
+            "{mismatch}"
+        );
+        // A URL that is not the Antigravity callback is refused.
+        let wrong = parse_antigravity_pasted_code(
+            "https://example.com/?code=4%2F0Aabc&state=state-1",
+            "state-1",
+        )
+        .expect_err("wrong page");
+        assert!(
+            wrong
+                .to_string()
+                .contains("not the Antigravity sign-in callback"),
+            "{wrong}"
+        );
+    }
+
+    #[tokio::test]
+    async fn antigravity_login_exchanges_code_with_client_secret() {
+        let stub = spawn_stub(vec![(
+            200,
+            r#"{"access_token":"ya29.agy","refresh_token":"agy-refresh","expires_in":3600}"#,
+        )]);
+        let client = reqwest::Client::new();
+        let tokens = run_antigravity_pkce_login(
+            &client,
+            &stub.url,
+            "client-id-1",
+            "client-secret-1",
+            |url| {
+                let state = query_param(
+                    url.split_once('?')
+                        .map(|(_, query)| query)
+                        .unwrap_or_default(),
+                    "state",
+                )
+                .expect("state in url");
+                Ok(format!(
+                    "https://antigravity.google/oauth-callback?code=4%2F0Aabc&state={state}"
+                ))
+            },
+        )
+        .await
+        .expect("login");
+        assert_eq!(tokens.access_token, "ya29.agy");
+        assert_eq!(tokens.refresh_token.as_deref(), Some("agy-refresh"));
+        let requests = stub.requests.lock().expect("requests lock");
+        let request = &requests[0];
+        assert!(
+            request.contains("redirect_uri=https%3A%2F%2Fantigravity.google%2Foauth-callback"),
+            "{request}"
+        );
+        assert!(request.contains("client_id=client-id-1"), "{request}");
+        assert!(
+            request.contains("client_secret=client-secret-1"),
+            "{request}"
+        );
+        assert!(
+            request.contains("grant_type=authorization_code"),
             "{request}"
         );
     }

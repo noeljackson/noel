@@ -18,6 +18,18 @@ pub const CLAUDE_CLIENT_ID: &str = "9d1c250a-e61b-44d9-88ed-5944d1962f5e";
 /// served from the API host, which some egress filters allow when they block
 /// `platform.claude.com`.
 pub const CLAUDE_TOKEN_FALLBACK_URL: &str = "https://api.anthropic.com/v1/oauth/token";
+pub const GOOGLE_TOKEN_URL: &str = "https://oauth2.googleapis.com/token";
+/// The Gemini CLI's public installed-app client (OAUTH_CLIENT_ID in its
+/// `code_assist/oauth2.ts`). An installed app's client secret is not
+/// treated as a secret (Google's OAuth docs for installed apps).
+pub const GOOGLE_CLIENT_ID: &str =
+    "681255809395-oo8ft2oprdrnp9e3aqf6av3hmdib135j.apps.googleusercontent.com";
+pub const GOOGLE_CLIENT_SECRET: &str = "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";
+/// Antigravity's public installed-app client, the one `agy` uses: the
+/// licensed AI Code service gates its models on this client's scopes.
+pub const ANTIGRAVITY_CLIENT_ID: &str =
+    "1071006060591-tmhssin2h21lcre235vtolojh4g403ep.apps.googleusercontent.com";
+pub const ANTIGRAVITY_CLIENT_SECRET: &str = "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";
 
 /// The request path refreshes OAuth tokens this close to expiry.
 pub const REFRESH_WINDOW_SECONDS: u64 = 60;
@@ -44,6 +56,8 @@ fn token_endpoint(provider: &str) -> Option<(&'static str, &'static str)> {
     match provider {
         "anthropic" => Some((CLAUDE_TOKEN_URL, CLAUDE_CLIENT_ID)),
         "openai-codex" => Some((CODEX_TOKEN_URL, CODEX_CLIENT_ID)),
+        "google" => Some((GOOGLE_TOKEN_URL, GOOGLE_CLIENT_ID)),
+        "antigravity" => Some((GOOGLE_TOKEN_URL, ANTIGRAVITY_CLIENT_ID)),
         _ => None,
     }
 }
@@ -58,6 +72,8 @@ fn persisted_account_name(auth: &AuthData, provider: &str, bound: Option<&str>) 
 fn relogin_hint(provider: &str) -> &'static str {
     match provider {
         "anthropic" => "claude login",
+        "google" => "noel login google",
+        "antigravity" => "noel login antigravity",
         _ => "codex login",
     }
 }
@@ -76,6 +92,9 @@ pub fn needs_refresh(auth: &ResolvedAuth, now: u64, window_seconds: u64) -> bool
         && expires_within(auth.expires(), now, window_seconds)
 }
 
+/// The form the non-Google providers post: kept for the tests that assert
+/// its exact fields, since [`execute_refresh_with_secret`] builds it inline.
+#[cfg(test)]
 fn refresh_request_form<'a>(
     client_id: &'a str,
     refresh_token: &'a str,
@@ -85,6 +104,16 @@ fn refresh_request_form<'a>(
         ("client_id", client_id),
         ("refresh_token", refresh_token),
     ]
+}
+
+/// Google's token endpoint is the one endpoint noel refreshes against that
+/// requires the installed-app client secret in the request body.
+fn refresh_secret(provider: &str) -> Option<&'static str> {
+    match provider {
+        "google" => Some(GOOGLE_CLIENT_SECRET),
+        "antigravity" => Some(ANTIGRAVITY_CLIENT_SECRET),
+        _ => None,
+    }
 }
 
 pub fn parse_refresh_response(
@@ -112,6 +141,9 @@ pub fn parse_refresh_response(
     })
 }
 
+/// [`execute_refresh_with_secret`] without a client secret; the tests call
+/// it against stub token endpoints.
+#[cfg(test)]
 pub async fn execute_refresh(
     client: &reqwest::Client,
     token_url: &str,
@@ -119,18 +151,7 @@ pub async fn execute_refresh(
     refresh_token: &str,
     now: u64,
 ) -> Result<RefreshedTokens> {
-    let response = client
-        .post(token_url)
-        .form(&refresh_request_form(client_id, refresh_token))
-        .send()
-        .await
-        .context("oauth token refresh request failed")?;
-    let status = response.status();
-    let body = response.text().await.unwrap_or_default();
-    if !status.is_success() {
-        return Err(anyhow!("token endpoint returned {status}: {body}"));
-    }
-    parse_refresh_response(&body, refresh_token, now)
+    execute_refresh_with_secret(client, token_url, client_id, refresh_token, now, None).await
 }
 
 /// A transport-level failure (connect error, timeout, TLS) rather than an
@@ -156,14 +177,65 @@ async fn execute_refresh_with_fallback(
     client_id: &str,
     refresh_token: &str,
     now: u64,
+    client_secret: Option<&str>,
 ) -> Result<RefreshedTokens> {
-    let primary = execute_refresh(client, token_url, client_id, refresh_token, now).await;
+    let primary = execute_refresh_with_secret(
+        client,
+        token_url,
+        client_id,
+        refresh_token,
+        now,
+        client_secret,
+    )
+    .await;
     if let (Some(fallback_url), Err(error)) = (fallback_url, &primary)
         && is_transport_failure(error)
     {
-        return execute_refresh(client, fallback_url, client_id, refresh_token, now).await;
+        return execute_refresh_with_secret(
+            client,
+            fallback_url,
+            client_id,
+            refresh_token,
+            now,
+            client_secret,
+        )
+        .await;
     }
     primary
+}
+
+/// [`execute_refresh`] for the providers that also send a client secret
+/// (Google).
+async fn execute_refresh_with_secret(
+    client: &reqwest::Client,
+    token_url: &str,
+    client_id: &str,
+    refresh_token: &str,
+    now: u64,
+    client_secret: Option<&str>,
+) -> Result<RefreshedTokens> {
+    // The secret joins the form only when there is one, so the request
+    // bodies stay as small as the upstream clients' for every provider.
+    let mut form = vec![
+        ("grant_type", "refresh_token"),
+        ("client_id", client_id),
+        ("refresh_token", refresh_token),
+    ];
+    if let Some(secret) = client_secret {
+        form.push(("client_secret", secret));
+    }
+    let response = client
+        .post(token_url)
+        .form(&form)
+        .send()
+        .await
+        .context("oauth token refresh request failed")?;
+    let status = response.status();
+    let body = response.text().await.unwrap_or_default();
+    if !status.is_success() {
+        return Err(anyhow!("token endpoint returned {status}: {body}"));
+    }
+    parse_refresh_response(&body, refresh_token, now)
 }
 
 type RefreshLockMap = BTreeMap<(String, String), Arc<tokio::sync::Mutex<()>>>;
@@ -230,6 +302,16 @@ fn tokens_to_auth(previous: &ResolvedAuth, tokens: &RefreshedTokens) -> Resolved
             refresh_token: Some(tokens.refresh_token.clone()),
             expires: tokens.expires,
             account_id: account_id.clone(),
+        },
+        ResolvedAuth::GoogleOAuth { .. } => ResolvedAuth::GoogleOAuth {
+            access_token: tokens.access_token.clone(),
+            refresh_token: Some(tokens.refresh_token.clone()),
+            expires: tokens.expires,
+        },
+        ResolvedAuth::AntigravityOAuth { .. } => ResolvedAuth::AntigravityOAuth {
+            access_token: tokens.access_token.clone(),
+            refresh_token: Some(tokens.refresh_token.clone()),
+            expires: tokens.expires,
         },
         // Only OAuth credentials refresh; an API key has no refresh token.
         ResolvedAuth::ClaudeCodeOAuth { .. } | ResolvedAuth::ApiKey(_) => {
@@ -358,6 +440,7 @@ pub async fn refresh_auth_expiring_within(
         client_id,
         resolved.refresh_token().unwrap_or(""),
         now,
+        refresh_secret(provider),
     )
     .await
     {
@@ -473,7 +556,7 @@ mod tests {
     }
 
     #[test]
-    fn token_endpoints_cover_codex_and_claude() {
+    fn token_endpoints_cover_codex_claude_and_google() {
         assert_eq!(
             token_endpoint("openai-codex"),
             Some((CODEX_TOKEN_URL, CODEX_CLIENT_ID))
@@ -484,7 +567,10 @@ mod tests {
             token_endpoint("anthropic"),
             Some((CLAUDE_TOKEN_URL, CLAUDE_CLIENT_ID))
         );
-        assert_eq!(token_endpoint("google"), None);
+        assert_eq!(
+            token_endpoint("google"),
+            Some((GOOGLE_TOKEN_URL, GOOGLE_CLIENT_ID))
+        );
     }
 
     #[test]
@@ -637,6 +723,7 @@ mod tests {
             CLAUDE_CLIENT_ID,
             "stale",
             1_000,
+            None,
         )
         .await
         .expect("fallback refresh succeeds");
@@ -660,6 +747,7 @@ mod tests {
             CLAUDE_CLIENT_ID,
             "revoked",
             1_000,
+            None,
         )
         .await
         .expect_err("oauth denial surfaces");
@@ -715,6 +803,79 @@ mod tests {
             }
         );
         assert_eq!(stub.hits.load(Ordering::SeqCst), 1);
+
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[tokio::test]
+    async fn google_refresh_sends_the_client_secret_and_persists_google_oauth() {
+        let root = test_dir("noel-cli-google-oauth-refresh");
+        let auth_path = root.join("agent").join("auth.json");
+        let stub = spawn_stub(200, r#"{"access_token":"ya29.fresh","expires_in":3600}"#);
+        let mut auth = AuthData::default();
+        auth.insert(
+            "google",
+            "default",
+            AuthCredential::OAuth {
+                access_token: "ya29.stale".to_string(),
+                refresh_token: Some("google-refresh".to_string()),
+                expires: 1_000,
+                account_id: None,
+            },
+        );
+        let client = reqwest::Client::new();
+
+        let resolved = refresh_expiring_auth(
+            &client,
+            &auth_path,
+            &auth,
+            "google",
+            None,
+            Some((&stub.url, GOOGLE_CLIENT_ID)),
+            1_000,
+        )
+        .await
+        .expect("refresh")
+        .expect("auth");
+
+        assert_eq!(
+            resolved,
+            ResolvedAuth::GoogleOAuth {
+                access_token: "ya29.fresh".to_string(),
+                // The response carried no refresh token; the stored one
+                // survives, Google rotates it only sometimes.
+                refresh_token: Some("google-refresh".to_string()),
+                expires: 1_000 + 3600,
+            }
+        );
+
+        let requests = stub.requests.lock().expect("requests lock");
+        let request = &requests[0];
+        assert!(
+            request.contains(&format!("client_id={GOOGLE_CLIENT_ID}")),
+            "{request}"
+        );
+        assert!(
+            request.contains(&format!("client_secret={GOOGLE_CLIENT_SECRET}")),
+            "{request}"
+        );
+        assert!(
+            request.contains("refresh_token=google-refresh"),
+            "{request}"
+        );
+        assert!(!request.contains("account_id"), "{request}");
+        drop(requests);
+
+        let persisted = read_auth_file(&auth_path).expect("read auth file");
+        assert_eq!(
+            persisted.credential("google", "default"),
+            Some(&AuthCredential::OAuth {
+                access_token: "ya29.fresh".to_string(),
+                refresh_token: Some("google-refresh".to_string()),
+                expires: 4600,
+                account_id: None,
+            })
+        );
 
         let _ = std::fs::remove_dir_all(root);
     }

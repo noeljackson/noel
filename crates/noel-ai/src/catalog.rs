@@ -452,7 +452,13 @@ mod tests {
             "enabled",
             "providers",
         ];
-        let port_providers = ["faux", "zai-coding", "zai-anthropic", "kimi-coding-openai"];
+        let port_providers = [
+            "faux",
+            "zai-coding",
+            "zai-anthropic",
+            "kimi-coding-openai",
+            "antigravity",
+        ];
         let mut builtin = builtin_models()
             .iter()
             .filter(|model| !port_providers.contains(&model.provider.as_str()));
@@ -498,7 +504,13 @@ mod tests {
                 .iter()
                 .map(|(provider, _)| provider.as_str())
                 .collect::<Vec<_>>(),
-            ["faux", "zai-coding", "zai-anthropic", "kimi-coding-openai"]
+            [
+                "faux",
+                "zai-coding",
+                "zai-anthropic",
+                "kimi-coding-openai",
+                "antigravity"
+            ]
         );
         // Every default model of a provider noel can run exists.
         for (provider, id) in default_models() {

@@ -1121,7 +1121,7 @@ fn percent_cell(window: &UsageWindow, _weekly: bool) -> String {
 fn account_howto_lines() -> Vec<&'static str> {
     vec![
         "add an account: noel login <provider> --account <name> --api-key <key|env:VAR|->",
-        "             or noel login <provider> --account <name>  (OAuth: anthropic, openai-codex)",
+        "             or noel login <provider> --account <name>  (OAuth: google, antigravity, openai-codex, anthropic)",
         "in the TUI: /login runs the same flow, /account switches (auto or a named account)",
         "            /logout <provider> [account] removes one",
     ]

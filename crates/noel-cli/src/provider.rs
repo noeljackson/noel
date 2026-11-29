@@ -437,6 +437,12 @@ pub(crate) fn map_provider_auth(auth: Option<ResolvedAuth>) -> ProviderAuth {
             access_token,
             account_id,
         },
+        Some(ResolvedAuth::GoogleOAuth { access_token, .. }) => {
+            ProviderAuth::GoogleOAuth { access_token }
+        }
+        Some(ResolvedAuth::AntigravityOAuth { access_token, .. }) => {
+            ProviderAuth::AntigravityOAuth { access_token }
+        }
         None => ProviderAuth::None,
     }
 }
