@@ -1,8 +1,9 @@
-# Pinned toolchain for `make check-ci`. Keep the tag, rust-toolchain.toml and
-# workflow toolchain inputs in sync.
-FROM rust:1.99.1
+# Pinned toolchain for `make check-ci`. The bootstrap image trails the latest
+# point release, so install the version shared by rust-toolchain.toml and CI.
+FROM rust:1.100.0
 
-RUN rustup component add clippy rustfmt \
+RUN rustup toolchain install 1.100.1 --profile minimal --component clippy,rustfmt \
+    && rustup default 1.100.1 \
     && apt-get update \
     && apt-get install -y --no-install-recommends tmux \
     && rm -rf /var/lib/apt/lists/*
