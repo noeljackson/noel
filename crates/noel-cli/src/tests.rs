@@ -4315,8 +4315,8 @@ fn a_short_frame_with_the_queue_hint_hides_todo_rows_it_cannot_show() {
         queued_messages: vec!["pending".into()],
         ..Default::default()
     };
-    // The queue hint takes two rows (main's message panel took three), so
-    // one more todo row fits: at 14 rows the panel hides seven, naming
+    // The editor strip is a single row (two shorter than the old bordered
+    // box), so two more todo rows fit at 14: the panel hides six, naming
     // exactly what is hidden.
     let mut terminal = Terminal::new(TestBackend::new(72, 14)).unwrap();
     terminal
@@ -4324,7 +4324,7 @@ fn a_short_frame_with_the_queue_hint_hides_todo_rows_it_cannot_show() {
         .unwrap();
     let text = buffer_rows(terminal.backend().buffer()).join("\n");
     assert!(text.contains("● active-task"));
-    assert!(text.contains("… +7 more (3 pending, 4 done) · ctrl+t to expand"));
+    assert!(text.contains("… +6 more (3 pending, 3 done) · ctrl+t to expand"));
     assert!(text.contains("↑ to edit · Enter or ctrl+enter sends now"));
 }
 

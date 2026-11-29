@@ -42,7 +42,7 @@ wait_for() {
 }
 requests() { wc -l < "${work_dir}/requests.jsonl" | tr -d ' '; }
 
-wait_for '│ >'
+wait_for '  >'
 tmux send-keys -t "${session}" 'first prompt' Enter
 wait_for 'served after the switch'
 # The switch is reported after the turn, as a system line; it was not a retry.

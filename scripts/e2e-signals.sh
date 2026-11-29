@@ -45,7 +45,7 @@ start_noel() {
   tmux pipe-pane -t "${session}" -o "cat > '${work_dir}/terminal.raw'"
   tmux send-keys -t "${session}" \
     "cd '${work_dir}' && env -u NOEL_TUI_E2E_DUMP NOEL_DIR='${work_dir}/agent' '${noel_bin}' --session '${work_dir}/$1.jsonl' --model faux/echo --offline; printf 'noel-exit=%s\\n' \$?; stty -a; printf 'shell-after-%s\\n' signal" Enter
-  wait_for '│ >'
+  wait_for '  >'
 }
 # Runs a `!` command whose shell publishes noel's pid (its parent) and, unless
 # told otherwise, the pid of a background child it then waits on.
@@ -77,7 +77,7 @@ kill -INT "${noel_pid}"
 sleep 0.5
 running "${noel_pid}" || fail 'SIGINT ended the raw-mode TUI'
 tui_pid="${noel_pid}"
-wait_for '│ >'
+wait_for '  >'
 run_shell_command waiting
 [ "${noel_pid}" = "${tui_pid}" ] || fail 'the TUI process changed'
 kill -TERM "${noel_pid}"

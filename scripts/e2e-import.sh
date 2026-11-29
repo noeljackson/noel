@@ -36,7 +36,7 @@ wait_for() {
 tmux new-session -d -s "${session}" -x 100 -y 30
 tmux send-keys -t "${session}" \
   "cd '${work_dir}/project' && env -u NOEL_DIR HOME='${home}' '${noel_bin}' --model faux/echo --offline; printf 'noel-exited\\n'" Enter
-wait_for '│ >'
+wait_for '  >'
 [ -d "${home}/.noel/sessions" ] || fail 'the first run did not import ~/.pi/agent'
 # The picker lists the imported session by its first prompt; filtering picks
 # it over the session this run started, and Enter resumes it once the picker

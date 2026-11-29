@@ -45,7 +45,7 @@ tmux send-keys -t "${session_name}" \
   Enter
 
 for _ in $(seq 1 80); do
-  if tmux capture-pane -t "${session_name}" -p -S -2000 | grep -q "│ >"; then
+  if tmux capture-pane -t "${session_name}" -p -S -2000 | grep -q "  >"; then
     touch "${prompt_file}"
     break
   fi
@@ -91,7 +91,7 @@ tmux send-keys -t "${session_name}" Escape
 sleep 0.3
 
 capture "${work_dir}/tail-pane.txt"
-grep -Fq "│ >" "${work_dir}/tail-pane.txt"
+grep -Fq "  >" "${work_dir}/tail-pane.txt"
 grep -Fq "paint-tool-output" "${work_dir}/tail-pane.txt"
 if grep -Fq "paint-line-01" "${work_dir}/tail-pane.txt"; then
   cat "${work_dir}/tail-pane.txt" >&2
@@ -102,12 +102,12 @@ fi
 capture_scrollback "${work_dir}/scrollback-pane.txt"
 grep -Fq "paint-line-01" "${work_dir}/scrollback-pane.txt"
 grep -Fq "noel rust cli" "${work_dir}/scrollback-pane.txt"
-grep -Fq "│ >" "${work_dir}/scrollback-pane.txt"
+grep -Fq "  >" "${work_dir}/scrollback-pane.txt"
 
 tmux resize-window -t "${session_name}" -x 72 -y 18
 sleep 0.4
 capture "${work_dir}/small-pane.txt"
-grep -Fq "│ >" "${work_dir}/small-pane.txt"
+grep -Fq "  >" "${work_dir}/small-pane.txt"
 grep -Fq "faux/echo" "${work_dir}/small-pane.txt"
 
 tmux resize-window -t "${session_name}" -x 132 -y 38

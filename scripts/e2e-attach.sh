@@ -44,7 +44,7 @@ wait_for() {
 # Types a line and sends it once the TUI shows it as the draft.
 send_line() {
   tmux send-keys -t "$1" -l "$2"
-  wait_for "$1" "│ > ${2:0:40}"
+  wait_for "$1" "  > ${2:0:40}"
   tmux send-keys -t "$1" Enter
 }
 # A pane's shell, in the scratch home, with the faux model streaming one

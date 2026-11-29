@@ -79,14 +79,14 @@ select_row "${marker}"
 wait_for 'copied selection'
 clipboard_is "${marker}" 'copy-on-release selected wrong text'
 [ "$(head -1 "${work_dir}/pane.txt")" = "${anchor}" ] || fail 'selection moved reading anchor'
-wait_for '│ > retained selection draft'
+wait_for '  > retained selection draft'
 tmux capture-pane -t "${session}" -p -e > "${work_dir}/highlight.txt"
 grep -Eq '\[[0-9;]*7([;m])' "${work_dir}/highlight.txt" || fail 'selection was not highlighted'
 # Ctrl+C copies, rather than clearing the draft or quitting. /copy also uses selection.
 rm -f "${work_dir}/clipboard.txt"
 tmux send-keys -t "${session}" C-c
 clipboard_is "${marker}" 'ctrl+c did not copy the selection'
-wait_for '│ > retained selection draft'
+wait_for '  > retained selection draft'
 # Preserve selection through reflow, then copy the selection with /copy.
 for size in '70 18' '100 24'; do
   read -r width height <<< "${size}"
@@ -123,13 +123,13 @@ wait_for 'copied selection'
 clipboard_is "${marker}" 'ctrl+c did not retry the failed copy'
 # Clicking the composer clears the selection without touching its draft.
 tmux send-keys -t "${session}" -l 'composer draft'
-wait_for '│ > composer draft'
-row="$(grep -nF '│ > composer draft' "${work_dir}/pane.txt" | cut -d: -f1)"
+wait_for '  > composer draft'
+row="$(grep -nF '  > composer draft' "${work_dir}/pane.txt" | cut -d: -f1)"
 mouse 0 5 "${row}" M
 mouse 0 5 "${row}" m
 tmux send-keys -t "${session}" C-c
 sleep 0.2
-wait_for '│ >'
+wait_for '  >'
 # Esc returns to bottom and clears selection, but leaves draft alone.
 tmux send-keys -t "${session}" Escape
 wait_for select-row-080
@@ -158,11 +158,11 @@ tmux send-keys -t "${session}" Escape
 # An Escape the TUI has not read yet is taken together with the input after
 # it, as a chord: paste only once it has returned to the latest output.
 absent 'Scroll to bottom'
-wait_for '│ >'
+wait_for '  >'
 clipboard_is "${marker}" 'the selection in live output was not copied'
 tmux load-buffer -b "${session}" "${work_dir}/clipboard.txt"
 tmux paste-buffer -r -p -d -b "${session}" -t "${session}"
-wait_for "│ > ${marker}"
+wait_for "  > ${marker}"
 tmux send-keys -t "${session}" C-c '/quit' Enter
 wait_for selection-shell-restored
 [ "$(tmux display-message -p -t "${session}" '#{alternate_on}')" = 0 ]
@@ -173,7 +173,7 @@ ln -s /bin/sh "${work_dir}/bin/sh"
 tmux pipe-pane -t "${session}" -o "cat > '${work_dir}/osc52.raw'"
 tmux send-keys -t "${session}" \
   "env -u NOEL_CLIPBOARD_COMMAND -u NOEL_TUI_E2E_DUMP PATH='${work_dir}/bin' NOEL_DIR='${work_dir}/agent' '${noel_bin}' --session '${work_dir}/session.jsonl' --model faux/echo --offline; printf 'osc52-shell-restored\\n'" Enter
-wait_for '│ >'
+wait_for '  >'
 tmux send-keys -t "${session}" PPage
 wait_for 'Scroll to bottom'
 marker="$(head -1 "${work_dir}/pane.txt" | sed -n 's/.*\(select-row-[0-9]*\).*/\1/p')"

@@ -25,7 +25,9 @@ tmux send-keys -t "${session}" \
 capture() { tmux capture-pane -t "${session}" -p > "${work_dir}/pane.txt"; }
 fail() { cat "${work_dir}/pane.txt" >&2; echo "$* (artifacts: ${work_dir})" >&2; exit 1; }
 wait_for() {
-  for _ in $(seq 1 120); do capture; if grep -Fq "$1" "${work_dir}/pane.txt"; then return; fi; sleep 0.1; done
+  # Under load a render can trail the key that caused it by more than the
+  # 12s this used to allow; 60s matches the tmux script's require_output.
+  for _ in $(seq 1 600); do capture; if grep -Fq "$1" "${work_dir}/pane.txt"; then return; fi; sleep 0.1; done
   fail "missing owned transcript marker: $1"
 }
 # Batched queued prompts echo as one joined response: match marker B within
@@ -296,7 +298,7 @@ tmux resize-window -t "${session}" -x 240 -y 24
 # A resize and input that reach the TUI together can leave the input unread
 # until more arrives, so the line is typed once the prompt strip has been
 # redrawn at the new width.
-wait_for "  > "
+wait_for "  >"
 tmux send-keys -t "${session}" "/resume ${work_dir}/held.jsonl" Enter
 wait_for "held.jsonl is in use by another noel process (pid ${holder_pid})"
 tmux send-keys -t "${session}" 'after-locked-resume' Enter

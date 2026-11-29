@@ -56,7 +56,7 @@ for mode in default legacy-setting; do
     tmux new-session -d -s "${session}" -x 100 -y 30
     tmux send-keys -t "${session}" \
       "cd '${case_dir}' && env -u NOEL_TUI_E2E_DUMP NOEL_DIR='${case_dir}/agent' NOEL_FAUX_STREAM_DELAY_MS=12 NOEL_FAUX_STREAM_CHARS=1 '${noel_bin}' --session-dir '${case_dir}/sessions' --model faux/echo --offline ${args}" Enter
-    wait_for '│ >'
+    wait_for '  >'
     journal="$(find "${case_dir}/sessions" -name '*.jsonl' -print -quit)"
 
     send "${initial}"
@@ -72,7 +72,7 @@ for mode in default legacy-setting; do
     wait_for '● arrived-during-followup'
     tmux send-keys -t "${session}" -l 'unsent draft'
     wait_record assistant '[faux/echo] arrived-during-followup'
-    wait_for '│ > unsent draft'
+    wait_for '  > unsent draft'
     for _ in $(seq 1 50); do
       capture
       if ! grep -Fq 'esc to interrupt' "${case_dir}/pane.txt" && ! grep -Fq '↑ to edit' "${case_dir}/pane.txt"; then break; fi
@@ -105,7 +105,7 @@ for mode in default legacy-setting; do
     sleep 0.2
     snapshot_is '["after-interruption"]' && not_sent 'after-interruption' || fail 'interruption consumed a pending follow-up'
     tmux send-keys -t "${session}" Up
-    wait_for '│ > after-interruption'
+    wait_for '  > after-interruption'
     tmux send-keys -t "${session}" C-c
 
     # A failed queued prompt stops the chain without consuming later work.

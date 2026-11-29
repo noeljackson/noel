@@ -38,7 +38,7 @@ wait_for() {
   echo "missing live scrollback marker: $1 (artifacts: ${work_dir})" >&2
   exit 1
 }
-wait_for "│ >"
+wait_for "  >"
 wait_for "saved-answer-001"
 for i in $(seq 1 80); do
   grep -Fq "saved-answer-$(printf '%03d' "${i}")" "${work_dir}/pane.txt"
@@ -55,7 +55,7 @@ for i in $(seq 1 100); do
   grep -Fq "streamed-answer-$(printf '%03d' "${i}")" "${work_dir}/pane.txt"
 done
 # Old prompt/chrome frames must not pollute transcript history.
-[ "$(grep -Fc '│ >' "${work_dir}/pane.txt")" = 1 ]
+[ "$(grep -Fc '  >' "${work_dir}/pane.txt")" = 1 ]
 # Idle redraws must not append the same transcript again.
 count_before="$(grep -Fc '[faux/echo] streamed-answer-001' "${work_dir}/pane.txt")"
 sleep 0.5
@@ -66,7 +66,7 @@ for size in '60 14' '100 30'; do
   read -r width height <<< "${size}"
   tmux resize-window -t "${session}" -x "${width}" -y "${height}"
   sleep 0.3
-  wait_for "│ >"
+  wait_for "  >"
   grep -Fq "saved-answer-001" "${work_dir}/pane.txt"
   grep -Fq "[faux/echo] streamed-answer-001" "${work_dir}/pane.txt"
 done
@@ -79,6 +79,6 @@ if grep -Eq 'saved-answer-|streamed-answer-' "${work_dir}/pane.txt"; then
   echo '/clear retained transcript rows' >&2
   exit 1
 fi
-wait_for "│ >"
+wait_for "  >"
 tmux send-keys -t "${session}" '/quit' Enter
 echo "live scrollback e2e passed (artifacts: ${work_dir})"

@@ -76,7 +76,11 @@ grep -Fq "disabled extensions: assist" "${work_dir}/config-disabled.txt"
 (cd "${cwd_dir}" && NOEL_DIR="${agent_dir}" "${cargo_bin}" run -q --manifest-path "${repo_root}/Cargo.toml" -p noel-cli -- config show) > "${work_dir}/config-enabled.txt"
 grep -Fq "disabled extensions: -" "${work_dir}/config-enabled.txt"
 
+# The transcript dump redraws whole screens a turn, so the session needs a
+# scrollback far beyond the 2000-row default to keep every command echo
+# (the `require_output` checks read them after noel exits).
 tmux new-session -d -s "${session_name}" -x 100 -y 30
+tmux set-option -t "${session_name}" history-limit 50000
 tmux send-keys -t "${session_name}" \
   "cd '${cwd_dir}' && env -u NO_COLOR NOEL_TUI_E2E_DUMP=1 NOEL_DIR='${agent_dir}' NOEL_EXTENSION_EVENTS_LOG='${work_dir}/extension-events.txt' NOEL_CLIPBOARD_COMMAND='cat > ${work_dir}/clipboard.txt' NOEL_CLIPBOARD_IMAGE_COMMAND='cat ${work_dir}/pixel.png' NOEL_EDITOR_COMMAND='printf editor-prompt > {file}' NOEL_BUN_HOST="${NOEL_BUN_HOST:-${bun_host}}" '${cargo_bin}' run -q --manifest-path '${repo_root}/Cargo.toml' -p noel-cli -- --session-dir '${session_dir}' --model faux/echo; printf 'noel-%s\\n' exited" \
   Enter
@@ -483,16 +487,22 @@ printf '%s\n' "${pane_output}" > "${work_dir}/pane.txt"
 # recaptured briefly before an assertion fails (like wait_for, not the
 # one-shot grep that flaked under load >100).
 pane_poll() {
-  pane_output="$(tmux capture-pane -t "${session_name}" -p -S -2000 2>/dev/null || true)"
+  # The transcript dump can redraw two hundred rows a turn; the whole
+  # session's command echoes need more than 2000 rows of scrollback under
+  # load, so the final capture reads 10000.
+  pane_output="$(tmux capture-pane -t "${session_name}" -p -S -10000 2>/dev/null || true)"
   printf '%s\n' "${pane_output}" > "${work_dir}/pane.txt"
 }
 
 require_output() {
   local expected="$1"
-  for _ in $(seq 1 100); do
+  # The scrollback capture under load can trail the exited process's final
+  # flush by seconds (the same flake the upstream note records for the
+  # one-shot grep): poll up to 60s, not 5s.
+  for _ in $(seq 1 600); do
     grep -Fq "${expected}" "${work_dir}/pane.txt" && return
     pane_poll
-    sleep 0.05
+    sleep 0.1
   done
   cat "${work_dir}/pane.txt" >&2
   echo "missing expected pane output: ${expected}" >&2
@@ -1072,10 +1082,10 @@ wait_for "    89ABCDEFGHIJ"
 input_capture
 input_require "  > abcdefghijklmnopqrstuvwxyz01234567"
 input_require "    89ABCDEFGHIJ"
-wait_cursor "16,17" "wrapped input cursor did not follow the second row"
+wait_cursor "16,18" "wrapped input cursor did not follow the second row"
 tmux resize-window -t "${input_session}" -x 80 -y 20
 wait_for "  > abcdefghijklmnopqrstuvwxyz0123456789ABCDEFGHIJ"
-wait_cursor "50,17" "resized input did not shrink to one row"
+wait_cursor "50,18" "resized input did not shrink to one row"
 tmux send-keys -t "${input_session}" C-c
 wait_idle
 # tmux -p wraps the buffer in the bracketed-paste protocol; -r preserves LF.
@@ -1182,9 +1192,9 @@ for marker in "reason-last" "output-first" "output-last" "done-oldest" "ctrl+t t
 # actually hidden by the shorter viewport, not only the collapsed limit.
 tmux send-keys -t "${modern_session}" C-o C-t
 tmux resize-window -t "${modern_session}" -x 72 -y 14
-wait_for "+7 more (3 pending, 4 done)"
+wait_for "+6 more (3 pending, 3 done)"
 modern_capture
-for marker in "Todo" "+7 more (3 pending, 4 done)" "● recall queued fixture" "  >"; do modern_require "${marker}"; done
+for marker in "Todo" "+6 more (3 pending, 3 done)" "● recall queued fixture" "  >"; do modern_require "${marker}"; done
 tmux resize-window -t "${modern_session}" -x 100 -y 40
 # A resize and a key that reach the TUI together can leave the key unread
 # until more input arrives, so Up is sent once the taller frame is drawn.

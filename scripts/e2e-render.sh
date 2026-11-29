@@ -47,7 +47,7 @@ start() {
   tmux new-session -d -s "${session}" -x 120 -y 40
   tmux send-keys -t "${session}" \
     "cd '${work_dir}' && env -u NOEL_TUI_E2E_DUMP ${render_env:-} NOEL_TUI_E2E_DUMP_FILE='${work_dir}/dump-${name}.txt' NOEL_DIR='${work_dir}/agent' NOEL_FAUX_SCRIPT='${work_dir}/${render_script:-script.json}' NOEL_FAUX_STREAM_DELAY_MS=2 NOEL_FAUX_STREAM_CHARS=3 '${program}' $*; printf 'render-%s-exited\\n' done" Enter
-  wait_for '│ >'
+  wait_for '  >'
 }
 stop() {
   tmux send-keys -t "${session}" '/quit' Enter
