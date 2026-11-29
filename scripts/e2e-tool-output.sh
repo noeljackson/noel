@@ -35,7 +35,7 @@ for mode in owned inline; do
   tmux new-session -d -s "${session}" -x 100 -y 40
   tmux send-keys -t "${session}" \
     "cd '${work_dir}' && env -u NOEL_TUI_E2E_DUMP NOEL_DIR='${work_dir}/agent' '${noel_bin}' --session-dir '${work_dir}/sessions' --model faux/echo --offline ${args}" Enter
-  wait_for '│ >'
+  wait_for '  >'
   tmux send-keys -t "${session}" '/read tool-fixture.txt' Enter
   wait_for '11 more lines'
   wait_for '… tool-file-line-012'
@@ -80,7 +80,7 @@ for mode in owned inline; do
   absent end-of-command
   if [ "${mode}" = owned ]; then
     tmux send-keys -t "${session}" '/clear' Enter
-    wait_for '│ >'
+    wait_for '  >'
     # Default read is capped at 2000 lines with a resume notice. The file
     # ends with a newline, which upstream counts as starting line 5001. The
     # result is 2002 rows: the lines, a blank row, and the notice.
@@ -97,7 +97,7 @@ for mode in owned inline; do
     absent large-file-line-1999
     # The resume syntax from the notice reaches the file end.
     tmux send-keys -t "${session}" '/clear' Enter
-    wait_for '│ >'
+    wait_for '  >'
     tmux send-keys -t "${session}" '/read large-fixture.txt offset=4999' Enter
     wait_for large-file-line-5000
     tmux send-keys -t "${session}" '/quit' Enter
@@ -137,7 +137,7 @@ printf '{"modelRefresh":{"enabled":false},"retry":{"baseDelayMs":1500}}\n' > "${
 tmux new-session -d -s "${session}" -x 100 -y 40
 tmux send-keys -t "${session}" \
   "cd '${work_dir}' && env -u NOEL_TUI_E2E_DUMP NOEL_FAUX_SCRIPT='${work_dir}/script.json' NOEL_DIR='${work_dir}/live-agent' '${noel_bin}' --no-session --model faux/script --offline" Enter
-wait_for '│ >'
+wait_for '  >'
 tmux send-keys -t "${session}" 'run it' Enter
 # The last line so far, under a command that has not ended.
 wait_for_both 'Running a command' '… live-line-4'
@@ -172,7 +172,7 @@ JSON
 tmux new-session -d -s "${session}" -x 100 -y 40
 tmux send-keys -t "${session}" \
   "cd '${work_dir}' && env -u NOEL_TUI_E2E_DUMP NOEL_FAUX_SCRIPT='${work_dir}/ends.json' NOEL_DIR='${work_dir}/live-agent' '${noel_bin}' --no-session --model faux/script --offline" Enter
-wait_for '│ >'
+wait_for '  >'
 tmux send-keys -t "${session}" 'first' Enter
 wait_for 'Ran a command · $ echo settle-one'
 tmux send-keys -t "${session}" Escape
