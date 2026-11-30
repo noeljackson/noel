@@ -1,10 +1,22 @@
 //! The TUI's terminal color query: write upstream's query batch, collect
-//! the replies non-blocking for a bounded time, and hand the reported
+//! the replies without blocking for a bounded time, and hand the reported
 //! colors to the system theme. Upstream's TUI does this inside its input
-//! pump; here the attach loop drains the collector on its render ticks.
+//! pump; here it runs before the event loop takes the terminal, so it is
+//! the only reader of stdin while it lasts.
+//!
+//! It never changes what a read on stdin does: `O_NONBLOCK` belongs to
+//! the open file description that a `dup` shares with stdin, and setting
+//! it there made crossterm's own read of stdin fail with EAGAIN
+//! (`Resource temporarily unavailable`, os error 11) whenever the two
+//! raced for a reply. Each reply arrives whole and ends at a terminator,
+//! so the query reads a byte only when one is waiting, and only while the
+//! bytes read are a reply's. A plain key typed during the query is kept
+//! for the event loop; a key's escape sequence is not told from the start
+//! of a reply before its second byte, so the query ends on it and the
+//! event loop gets an escape key. Both can only happen in the query's
+//! first frames, before the first is drawn.
 
-use std::io::{Read, Write};
-use std::os::unix::io::FromRawFd;
+use std::io::{self, Write};
 use std::time::{Duration, Instant};
 
 use noel_tui::{OscColorTarget, Rgb, TerminalColors, TerminalReply};
@@ -22,146 +34,243 @@ pub(crate) const TERMINAL_COLOR_QUERY: &str = concat!(
     "\x1b[c",
 );
 
-/// How long the collector keeps reading after the query: terminals
+/// How long the query keeps collecting after it was written: terminals
 /// answer the trailing DA1 request right after the color replies, so
 /// this only matters for terminals that answer neither.
 const TIMEOUT: Duration = Duration::from_millis(100);
 
-/// A terminal color query in flight: a reply buffer filled without
-/// blocking, ending on the DA1 reply, a reply for every target, or the
-/// timeout.
-pub(crate) struct ColorQuery {
-    pending: Vec<u8>,
-    started: Instant,
+/// The colors a terminal reported, and a key typed while the query ran.
+pub(crate) struct Report {
+    /// None when nothing usable arrived, so the caller keeps its defaults.
+    pub(crate) colors: Option<TerminalColors>,
+    /// A key of one byte read while no reply was coming, for the event
+    /// loop to handle as the key press it is.
+    pub(crate) key: Option<char>,
+}
+
+/// A terminal color query in flight: the replies reported so far, the
+/// bytes read of the reply being collected, and a key read while no
+/// reply was coming. It ends on the DA1 reply, a reply for every target,
+/// a key, or the timeout.
+struct ColorQuery {
+    foreground: Option<Rgb>,
+    background: Option<Rgb>,
+    palette: [Option<Rgb>; 16],
+    /// The bytes read since the escape of the reply being collected.
+    partial: Vec<u8>,
+    key: Option<char>,
     done: bool,
 }
 
-impl ColorQuery {
-    /// Write the query batch. None when it cannot be written: a
-    /// terminal that cannot be queried reports no colors, and the theme
-    /// keeps its defaults.
-    pub(crate) fn start() -> Option<Self> {
-        let mut out = std::io::stdout();
-        if out.write_all(TERMINAL_COLOR_QUERY.as_bytes()).is_err() || out.flush().is_err() {
-            return None;
+/// Write the query batch and collect its replies, for at most [`TIMEOUT`].
+/// The colors are None when the batch cannot be written, as a terminal
+/// that cannot be queried reports none.
+pub(crate) fn query() -> Report {
+    let mut out = io::stdout();
+    if out.write_all(TERMINAL_COLOR_QUERY.as_bytes()).is_err() || out.flush().is_err() {
+        return Report {
+            colors: None,
+            key: None,
+        };
+    }
+    let mut query = ColorQuery {
+        foreground: None,
+        background: None,
+        palette: [None; 16],
+        partial: Vec::new(),
+        key: None,
+        done: false,
+    };
+    let started = Instant::now();
+    while !query.done && started.elapsed() < TIMEOUT {
+        query.collect(&mut Stdin);
+        if !query.done {
+            // A reply follows the query within a frame or two.
+            std::thread::sleep(Duration::from_millis(2));
         }
-        Some(Self {
-            pending: Vec::new(),
-            started: Instant::now(),
-            done: false,
+    }
+    Report {
+        colors: query.colors(),
+        key: query.key,
+    }
+}
+
+impl ColorQuery {
+    /// Read the replies `source` holds now, without waiting: a byte only
+    /// while a reply is coming in. After each complete reply the next one
+    /// is started only by an escape, so a plain key typed after a reply is
+    /// not read; and as the escape of a key looks like the start of a
+    /// reply until its second byte, the query ends there, keeping what it
+    /// read as an escape key for the event loop.
+    fn collect(&mut self, mut source: impl ReplySource) {
+        while !self.done && reply_coming(&self.partial) {
+            let Some(byte) = source.next_byte() else {
+                return;
+            };
+            self.partial.push(byte);
+            if let Some(end) = reply_end(&self.partial) {
+                let chunk = String::from_utf8_lossy(&self.partial[..end]).into_owned();
+                self.partial.clear();
+                match noel_tui::parse_terminal_reply(&chunk) {
+                    TerminalReply::DeviceAttributes => self.done = true,
+                    TerminalReply::Color(target, color) => self.record(target, color),
+                    TerminalReply::Other => {}
+                }
+                self.done |= self.every_target_replied();
+                continue;
+            }
+            if reply_coming(&self.partial) {
+                continue;
+            }
+            // Not a reply. Read alone, a byte that is not an escape is a
+            // plain key; an escape, with what follows it, is a key's
+            // sequence, of which only the escape is known.
+            self.key = Some(match self.partial.as_slice() {
+                [byte] if *byte != 0x1b => char::from(*byte),
+                _ => '\x1b',
+            });
+            self.partial.clear();
+            self.done = true;
+        }
+    }
+
+    /// Note a reported color.
+    fn record(&mut self, target: OscColorTarget, color: Option<Rgb>) {
+        match target {
+            OscColorTarget::Foreground => self.foreground = color,
+            OscColorTarget::Background => self.background = color,
+            OscColorTarget::Palette(index) => {
+                if let Some(slot) = self.palette.get_mut(index as usize) {
+                    *slot = color;
+                }
+            }
+        }
+    }
+
+    /// Whether the default colors and every palette slot were reported.
+    fn every_target_replied(&self) -> bool {
+        self.foreground.is_some()
+            && self.background.is_some()
+            && self.palette.iter().all(Option::is_some)
+    }
+
+    /// The colors of the replies that arrived.
+    fn colors(&self) -> Option<TerminalColors> {
+        // Only a palette reported whole is usable, as upstream.
+        let palette = self.palette.iter().all(Option::is_some).then(|| {
+            self.palette
+                .each_ref()
+                .map(|color| color.unwrap_or(Rgb::new(0, 0, 0)))
+        });
+        Some(TerminalColors {
+            foreground: self.foreground,
+            background: self.background,
+            palette,
         })
     }
+}
 
-    /// Drain whatever stdin has now, without blocking, and parse the
-    /// complete replies out of the buffer. Returns `Some(colors)` once
-    /// the batch ends (the DA1 reply, every target replied, or the
-    /// timeout); the colors are None when nothing usable arrived, so
-    /// the caller keeps its defaults. Late replies after `done` are
-    /// dropped, as the first frame already rendered.
-    pub(crate) fn poll(&mut self) -> Option<Option<TerminalColors>> {
-        if self.done {
+/// Where the query reads from: stdin, or in a test the bytes a terminal
+/// would send. `next_byte` returns None when nothing is waiting, so it
+/// never blocks and needs no `O_NONBLOCK`.
+trait ReplySource {
+    fn next_byte(&mut self) -> Option<u8>;
+}
+
+/// Stdin, read one byte at a time straight from its descriptor.
+///
+/// Not through `std::io::stdin`, whose buffer would take the whole reply
+/// batch, and any key that arrived with it, out of the terminal's reach:
+/// crossterm reads the descriptor itself and would never see them.
+struct Stdin;
+
+impl ReplySource for Stdin {
+    fn next_byte(&mut self) -> Option<u8> {
+        if stdin_waiting() == 0 {
             return None;
         }
-        let mut buffer = [0u8; 4096];
-        // A dup'd stdin with O_NONBLOCK: reading never blocks the loop,
-        // and dropping the dup leaves stdin itself untouched.
-        let fd = unsafe { libc::dup(0) };
-        if fd < 0 {
-            self.done = true;
-            return None;
-        }
-        let previous = unsafe { libc::fcntl(fd, libc::F_GETFL) };
-        unsafe { libc::fcntl(fd, libc::F_SETFL, previous | libc::O_NONBLOCK) };
-        let mut file = unsafe { std::fs::File::from_raw_fd(fd) };
+        let mut byte = [0u8; 1];
         loop {
-            match file.read(&mut buffer) {
-                Ok(0) => break,
-                Ok(read) => self.pending.extend_from_slice(&buffer[..read]),
-                Err(error)
-                    if error.kind() == std::io::ErrorKind::WouldBlock
-                        || error.kind() == std::io::ErrorKind::Interrupted =>
-                {
-                    break;
-                }
-                Err(_) => break,
+            // A byte is waiting, so this returns at once.
+            // SAFETY: `byte` is a valid, writable one-byte buffer.
+            let read = unsafe { libc::read(libc::STDIN_FILENO, byte.as_mut_ptr().cast(), 1) };
+            if read > 0 {
+                return Some(byte[0]);
             }
-        }
-        drop(file);
-
-        let (colors, ended) = self.parse_pending();
-        if !ended && self.started.elapsed() < TIMEOUT {
+            // A signal arrived between the count and the read: look again.
+            if read < 0 && io::Error::last_os_error().kind() == io::ErrorKind::Interrupted {
+                continue;
+            }
             return None;
         }
-        self.done = true;
-        Some(colors)
     }
+}
 
-    /// Parse complete replies from the buffer, keeping any tail. The
-    /// batch ends on the DA1 reply or once every target replied.
-    fn parse_pending(&mut self) -> (Option<TerminalColors>, bool) {
-        let mut foreground = None;
-        let mut background = None;
-        let mut palette: [Option<Rgb>; 16] = [None; 16];
-        let mut replied = [false; 18];
-        let mut ended = false;
-        let mut consumed = 0;
-        loop {
-            let tail = &self.pending[consumed..];
-            let Some(end) = reply_end(tail) else {
-                break;
-            };
-            let chunk = String::from_utf8_lossy(&tail[..end]).into_owned();
-            match noel_tui::parse_terminal_reply(&chunk) {
-                TerminalReply::DeviceAttributes => {
-                    ended = true;
-                    consumed += end;
-                    break;
-                }
-                TerminalReply::Color(target, color) => {
-                    let seen = match target {
-                        OscColorTarget::Foreground => {
-                            foreground = color;
-                            &mut replied[0]
-                        }
-                        OscColorTarget::Background => {
-                            background = color;
-                            &mut replied[1]
-                        }
-                        OscColorTarget::Palette(index) => match palette.get_mut(index as usize) {
-                            Some(slot) => {
-                                *slot = color;
-                                &mut replied[2 + index as usize]
-                            }
-                            None => continue,
-                        },
-                    };
-                    *seen = true;
-                    consumed += end;
-                }
-                TerminalReply::Other => consumed += end,
-            }
+impl<S: ReplySource> ReplySource for &mut S {
+    fn next_byte(&mut self) -> Option<u8> {
+        (**self).next_byte()
+    }
+}
+
+/// How many bytes stdin holds now, without reading them.
+fn stdin_waiting() -> usize {
+    let mut waiting = 0u32;
+    // SAFETY: `waiting` is a valid, writable u32 and FIONREAD only stores
+    // the byte count of stdin's buffer in it.
+    let ok = unsafe { libc::ioctl(libc::STDIN_FILENO, libc::FIONREAD, &mut waiting) };
+    if ok == 0 {
+        waiting as usize
+    } else {
+        0
+    }
+}
+
+/// Whether the bytes read so far are the start of a reply that has not
+/// ended yet, so that more of it may be read: an OSC color reply (`ESC ]`,
+/// `10;`, `11;` or `4;<one to three digits>;`, then the color's text up to
+/// a BEL or an `ESC \\`), or the DA1 reply (`ESC [ ?`, digits and
+/// semicolons, `c`). Once past the head that names its target, the reply
+/// is read to its terminator whatever its text.
+fn reply_coming(bytes: &[u8]) -> bool {
+    if let Some(rest) = bytes.strip_prefix(b"\x1b[") {
+        return match rest.strip_prefix(b"?") {
+            None => rest.is_empty(),
+            Some(digits) => digits.iter().all(|byte| matches!(byte, b'0'..=b'9' | b';')),
+        };
+    }
+    let Some(rest) = bytes.strip_prefix(b"\x1b]") else {
+        return matches!(bytes, [] | [0x1b]);
+    };
+    let text = if let Some(text) = rest
+        .strip_prefix(b"10;")
+        .or_else(|| rest.strip_prefix(b"11;"))
+    {
+        text
+    } else if let Some(index) = rest.strip_prefix(b"4;") {
+        let digits = index
+            .iter()
+            .take_while(|byte| byte.is_ascii_digit())
+            .count();
+        match index.get(digits) {
+            // The index is still coming in; a fourth digit ends the reply.
+            None => return digits <= 3,
+            // An index of one to three digits, then its semicolon.
+            Some(b';') if (1..=3).contains(&digits) => &index[digits + 1..],
+            Some(_) => return false,
         }
-        self.pending.drain(..consumed);
-        if ended || replied.iter().all(|seen| *seen) {
-            let mut complete = [Rgb::new(0, 0, 0); 16];
-            let mut every = true;
-            for (slot, color) in palette.iter().enumerate() {
-                match color {
-                    Some(color) => complete[slot] = *color,
-                    None => every = false,
-                }
-            }
-            (
-                Some(TerminalColors {
-                    foreground,
-                    background,
-                    palette: every.then_some(complete),
-                }),
-                true,
-            )
-        } else {
-            (None, false)
-        }
+    } else {
+        // The head is still coming in: the start of `10`, `11` or `4;`.
+        return matches!(
+            rest,
+            [] | [b'1'] | [b'1', b'0'] | [b'1', b'1'] | [b'4'] | [b'4', b';']
+        );
+    };
+    // The color's text: a BEL ends the reply, and an escape ends it only
+    // as the `ST` terminator (`ESC \\`). Otherwise the reply is still
+    // coming in, or holds a byte the query does not send for.
+    match text.iter().position(|byte| matches!(byte, 0x07 | 0x1b)) {
+        None => true,
+        Some(end) => matches!(&text[end..], [0x07] | [0x1b] | [0x1b, b'\\']),
     }
 }
 
@@ -195,6 +304,199 @@ fn reply_end(bytes: &[u8]) -> Option<usize> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The bytes as a terminal sends them, one per read.
+    struct Terminal(Vec<u8>);
+
+    impl ReplySource for Terminal {
+        fn next_byte(&mut self) -> Option<u8> {
+            (!self.0.is_empty()).then(|| self.0.remove(0))
+        }
+    }
+
+    fn query() -> ColorQuery {
+        ColorQuery {
+            foreground: None,
+            background: None,
+            palette: [None; 16],
+            partial: Vec::new(),
+            key: None,
+            done: false,
+        }
+    }
+
+    /// The colors a full batch reports, and nothing of it is left over.
+    #[test]
+    fn collects_the_replies_of_a_batch() {
+        let mut source = Terminal(
+            concat!(
+                "\x1b]10;rgb:ffff/ffff/ffff\x07",
+                "\x1b]11;rgb:0000/0000/0000\x07",
+                "\x1b]4;0;rgb:0808/0808/0808\x07",
+                "\x1b[?62;22c",
+            )
+            .as_bytes()
+            .to_vec(),
+        );
+        let mut query = query();
+        query.collect(&mut source);
+        assert!(query.done, "the DA1 reply ends the batch");
+        assert!(source.0.is_empty(), "the whole batch is read");
+        assert!(query.key.is_none(), "no key was typed");
+        let colors = query.colors().expect("colors reported");
+        assert_eq!(colors.foreground, Some(Rgb::new(255, 255, 255)));
+        assert_eq!(colors.background, Some(Rgb::new(0, 0, 0)));
+        assert_eq!(colors.palette, None, "the palette was not reported whole");
+    }
+
+    /// Every target reported ends the batch without a DA1 reply, with the
+    /// palette complete, and nothing after it is read.
+    #[test]
+    fn every_target_reported_ends_the_batch() {
+        let mut batch =
+            String::from("\x1b]10;rgb:ffff/ffff/ffff\x07\x1b]11;rgb:0000/0000/0000\x07");
+        for index in 0..16 {
+            batch.push_str(&format!("\x1b]4;{index};rgb:0808/0808/0808\x07"));
+        }
+        batch.push_str("\x1b[?62;22c");
+        let mut source = Terminal(batch.into_bytes());
+        let mut query = query();
+        query.collect(&mut source);
+        assert!(query.done, "the last palette slot ends the batch");
+        assert_eq!(
+            source.0, b"\x1b[?62;22c",
+            "nothing after the batch's end is read"
+        );
+        let colors = query.colors().expect("colors reported");
+        let palette = colors.palette.expect("the palette was reported whole");
+        assert!(palette.iter().all(|color| *color == Rgb::new(8, 8, 8)));
+    }
+
+    /// A plain key typed while no reply is coming is kept for the event
+    /// loop, and nothing after it is read.
+    #[test]
+    fn a_plain_key_is_kept_for_the_event_loop() {
+        let mut source = Terminal(b"a\x1b]10;rgb:ffff/ffff/ffff\x07".to_vec());
+        let mut query = query();
+        query.collect(&mut source);
+        assert!(query.done, "a key ends the query");
+        assert_eq!(query.key, Some('a'));
+        assert_eq!(query.foreground, None, "nothing was read as a reply");
+        assert_eq!(source.0, b"\x1b]10;rgb:ffff/ffff/ffff\x07");
+    }
+
+    /// A plain key typed after a reply ends the query as that key, and
+    /// nothing after it is read.
+    #[test]
+    fn a_plain_key_after_a_reply_is_the_key() {
+        let mut source =
+            Terminal(b"\x1b]10;rgb:ffff/ffff/ffff\x07x\x1b]11;rgb:0000/0000/0000\x07".to_vec());
+        let mut query = query();
+        query.collect(&mut source);
+        assert!(query.done, "a key ends the query");
+        assert_eq!(query.foreground, Some(Rgb::new(255, 255, 255)));
+        assert_eq!(query.key, Some('x'));
+        assert_eq!(
+            source.0, b"\x1b]11;rgb:0000/0000/0000\x07",
+            "nothing after it is read"
+        );
+    }
+
+    /// A key's escape sequence typed while no reply is coming is not
+    /// taken for a reply: the byte that says so ends the query, and the
+    /// event loop gets an escape key.
+    #[test]
+    fn a_keys_escape_sequence_is_not_taken_for_a_reply() {
+        let mut source = Terminal(b"\x1b[A".to_vec());
+        let mut query = query();
+        query.collect(&mut source);
+        assert!(query.done, "it ends the query");
+        assert_eq!(query.key, Some('\x1b'), "the event loop gets the escape");
+        assert!(
+            query.colors() == Some(TerminalColors::default()),
+            "no color"
+        );
+    }
+
+    /// A reply split across reads is parsed once its terminator arrives.
+    #[test]
+    fn a_reply_split_across_reads_is_parsed() {
+        let mut query = query();
+        query.collect(Terminal(b"\x1b]11;rgb:0000/0000/".to_vec()));
+        assert_eq!(query.background, None, "the reply is not complete yet");
+        query.collect(Terminal(b"0000\x07".to_vec()));
+        assert_eq!(query.background, Some(Rgb::new(0, 0, 0)));
+    }
+
+    /// The replies as collected are what the system theme is generated
+    /// from: a dark terminal and a light one are told apart by them.
+    #[test]
+    fn the_collected_colors_generate_the_system_theme() {
+        let theme = |foreground: &str, background: &str| {
+            let mut batch = format!("\x1b]10;rgb:{foreground}\x07\x1b]11;rgb:{background}\x07");
+            batch.push_str("\x1b[?1;2c");
+            let mut source = Terminal(batch.into_bytes());
+            let mut query = query();
+            query.collect(&mut source);
+            assert!(query.done, "the DA1 reply ends the batch");
+            let colors = query.colors().expect("colors reported");
+            noel_tui::system_theme_palette(&colors, 1.0)
+                .map(|(_, appearance)| appearance)
+                .expect("a reported background generates a theme")
+        };
+        assert_eq!(
+            theme("ffff/ffff/ffff", "1c1c/1c1c/1c1c"),
+            noel_tui::TerminalAppearance::Dark
+        );
+        assert_eq!(
+            theme("0000/0000/0000", "ffff/ffff/ffff"),
+            noel_tui::TerminalAppearance::Light
+        );
+    }
+
+    /// What begins a reply, as a terminal sends one.
+    #[test]
+    fn only_a_reply_is_read_on() {
+        for head in [
+            "",
+            "\x1b",
+            "\x1b]",
+            "\x1b]1",
+            "\x1b]10",
+            "\x1b]10;",
+            "\x1b]10;rgb:ffff/ffff/ff",
+            "\x1b]10;#1a2b3c",
+            "\x1b]10;rgba:ffff/ffff/ffff/ffff",
+            "\x1b]10;#ffffff\x1b",
+            "\x1b]4",
+            "\x1b]4;",
+            "\x1b]4;1",
+            "\x1b]4;12",
+            "\x1b]4;123",
+            "\x1b]4;123;",
+            "\x1b]4;123;rgb:1/2/3",
+            "\x1b[",
+            "\x1b[?",
+            "\x1b[?6",
+            "\x1b[?62;22",
+        ] {
+            assert!(reply_coming(head.as_bytes()), "{head:?}");
+        }
+        for head in [
+            "x",
+            "\r",
+            "\x1b[A",
+            "\x1bO",
+            "\x1b[6n",
+            "\x1b]12;",
+            "\x1b]104;",
+            "\x1b]4;1234;",
+            "\x1b]4;1234;x",
+            "\x1b]10;#ffffff\x1b[x",
+        ] {
+            assert!(!reply_coming(head.as_bytes()), "{head:?}");
+        }
+    }
 
     /// The reply framing: BEL and ST terminators, DA1, partial tails.
     #[test]
