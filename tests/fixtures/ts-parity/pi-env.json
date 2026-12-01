@@ -3,7 +3,7 @@
     "repository": "https://github.com/earendil-works/pi",
     "ref": "main",
     "package": "packages/env",
-    "envCommit": "073c08071d03c55c5da43f5dc211824ad3c48d6e",
+    "envCommit": "73076d8852c475c1eb3e5cb06d767c0524ef2c3b",
     "daemon": "pi-env 1.7.0, built from packages/env/daemon at ref (release, musl)",
     "script": "/ts-parity/pi-env-fixture.ts"
   },
@@ -40,7 +40,8 @@
               "driveCwds": {},
               "features": [
                 "listFiles",
-                "process"
+                "process",
+                "fsyncdir"
               ],
               "home": "<home>",
               "os": "<os>",
@@ -819,7 +820,8 @@
               "driveCwds": {},
               "features": [
                 "listFiles",
-                "process"
+                "process",
+                "fsyncdir"
               ],
               "home": "<home>",
               "os": "<os>",
@@ -1003,20 +1005,20 @@
           }
         },
         {
-          "send": {
-            "type": "cancel",
-            "id": 6,
-            "json": {}
-          }
-        },
-        {
           "receive": {
             "type": "error",
             "id": 6,
             "json": {
-              "code": "aborted",
-              "message": "aborted"
+              "code": "timeout",
+              "message": "timeout"
             }
+          }
+        },
+        {
+          "send": {
+            "type": "cancel",
+            "id": 6,
+            "json": {}
           }
         },
         {
@@ -1117,7 +1119,8 @@
               "driveCwds": {},
               "features": [
                 "listFiles",
-                "process"
+                "process",
+                "fsyncdir"
               ],
               "home": "<home>",
               "os": "<os>",
@@ -1307,7 +1310,8 @@
               "driveCwds": {},
               "features": [
                 "listFiles",
-                "process"
+                "process",
+                "fsyncdir"
               ],
               "home": "<home>",
               "os": "<os>",
@@ -1422,7 +1426,8 @@
               "driveCwds": {},
               "features": [
                 "listFiles",
-                "process"
+                "process",
+                "fsyncdir"
               ],
               "home": "<home>",
               "os": "<os>",

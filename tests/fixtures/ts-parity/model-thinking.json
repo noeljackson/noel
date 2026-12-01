@@ -658,7 +658,7 @@
       },
       "examples": [
         "baseten/zai-org/GLM-5.2",
-        "mistral/glm-5-2"
+        "zai/glm-5.2"
       ],
       "supported": [
         "off",
@@ -1403,8 +1403,8 @@
         "max": null
       },
       "examples": [
-        "huggingface/XiaomiMiMo/MiMo-V2.6-Flash-MOPD",
-        "huggingface/XiaomiMiMo/MiMo-V2.6-Flash-RL"
+        "huggingface/XiaomiMiMo/MiMo-V2.6-Flash-RL",
+        "huggingface/XiaomiMiMo/MiMo-V2.6-Pro-RL"
       ],
       "supported": [
         "off",
@@ -1670,35 +1670,6 @@
         "xhigh": "high",
         "max": "high",
         "invalid": "off"
-      }
-    },
-    {
-      "reasoning": true,
-      "thinkingLevelMap": {
-        "off": null,
-        "minimal": null,
-        "low": null,
-        "medium": "medium",
-        "high": "high",
-        "xhigh": null,
-        "max": null
-      },
-      "examples": [
-        "openrouter/nex-agi/nex-n2.6"
-      ],
-      "supported": [
-        "medium",
-        "high"
-      ],
-      "clamp": {
-        "off": "medium",
-        "minimal": "medium",
-        "low": "medium",
-        "medium": "medium",
-        "high": "high",
-        "xhigh": "high",
-        "max": "high",
-        "invalid": "medium"
       }
     },
     {
