@@ -202,6 +202,16 @@ pub fn open_reader(path: &str, no_follow: bool) -> Result<File, Failure> {
         })
 }
 
+/// A directory opened to flush its names: read-only, as POSIX opens one.
+/// `O_DIRECTORY` refuses anything else at the open itself (`ENOTDIR`):
+/// without it a FIFO would block the open until a writer came.
+pub fn open_directory(path: &str) -> io::Result<File> {
+    OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_DIRECTORY)
+        .open(path)
+}
+
 /// Open a file in one of Node's modes.
 pub fn open(path: &str, mode: OpenMode) -> io::Result<File> {
     let mut options = OpenOptions::new();
