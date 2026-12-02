@@ -3,7 +3,7 @@
     "repository": "https://github.com/earendil-works/pi",
     "ref": "main",
     "package": "packages/chord",
-    "packageCommit": "b9b23c2b4f692d1a02219346c75fcd5f98baaa7c",
+    "packageCommit": "c81a823d1c7e23fa3208b6139433ee0bbe72d68c",
     "script": "/ts-parity/chord-delta-fixture.ts"
   },
   "format": {

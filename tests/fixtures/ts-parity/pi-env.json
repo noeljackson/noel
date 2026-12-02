@@ -1005,20 +1005,20 @@
           }
         },
         {
-          "receive": {
-            "type": "error",
-            "id": 6,
-            "json": {
-              "code": "timeout",
-              "message": "timeout"
-            }
-          }
-        },
-        {
           "send": {
             "type": "cancel",
             "id": 6,
             "json": {}
+          }
+        },
+        {
+          "receive": {
+            "type": "error",
+            "id": 6,
+            "json": {
+              "code": "aborted",
+              "message": "aborted"
+            }
           }
         },
         {
