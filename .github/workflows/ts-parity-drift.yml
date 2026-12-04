@@ -50,7 +50,11 @@ jobs:
         id: result
         if: steps.parity.outcome == 'failure'
         run: |
-          if [ -s target/ts-parity-drift/fixture.diff ]; then
+          # The script's verdict, not the diff's size: a failed generator also
+          # leaves a diff (fewer files), and that is not drift to mirror.
+          verdict="$(cat target/ts-parity-drift/verdict 2>/dev/null || printf 'generator-failed')"
+          echo "verdict=${verdict}" >> "$GITHUB_OUTPUT"
+          if [ "${verdict}" = drift ]; then
             echo "drift=true" >> "$GITHUB_OUTPUT"
           else
             echo "drift=false" >> "$GITHUB_OUTPUT"
@@ -67,6 +71,10 @@ jobs:
       # reviewable diff whose CI run shows which Rust parity tests it breaks.
       # Fixes pushed to the branch are kept: new drift lands as a commit on top,
       # and nothing is committed or re-run when the fixtures did not change.
+      # The branch is first brought up to date with main: a branch that only
+      # ever stacks refreshes ages away from its base, and its pull request
+      # then shows the difference since a stale merge-base (#235). A merge
+      # conflict fails the job rather than stacking on top of one.
       - name: Open or update the drift pull request
         if: steps.result.outputs.drift == 'true'
         run: |
@@ -74,13 +82,54 @@ jobs:
           sha="$(cat target/ts-parity-drift/reference-sha)"
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git fetch --no-tags origin main
           if git ls-remote --exit-code --heads origin "$DRIFT_BRANCH" > /dev/null; then
             git fetch --no-tags origin "$DRIFT_BRANCH"
             git switch -C "$DRIFT_BRANCH" "origin/$DRIFT_BRANCH"
+            git merge --no-edit origin/main
           else
-            git switch -C "$DRIFT_BRANCH"
+            git switch -C "$DRIFT_BRANCH" origin/main
           fi
           # Mirror the regenerated set, so fixtures upstream dropped are removed too.
+          # A committed fixture the regenerated set lacks is a removal, and is
+          # refused unless the pull request carries the label
+          # TS_PARITY_ACCEPT_REMOVALS: a generator that wrote nothing used to
+          # look exactly like this, and the goldens it should have written were
+          # deleted (#235). The label is read from the open pull request here,
+          # so accepting removals is a deliberate act on the PR.
+          title="Parity drift: upstream ${TS_PARITY_TRACKING_REF} at ${sha:0:12}"
+          head -c 60000 target/ts-parity-drift/brief.md > target/ts-parity-drift/pr-body.md
+          pr="$(gh pr list --head "$DRIFT_BRANCH" --state open --json number --jq '.[0].number // empty')"
+          if [ -z "$pr" ]; then
+            # The pull request is opened before anything is mirrored, so that
+            # a removal has a place to be accepted on.
+            gh pr create --draft --base main --head "$DRIFT_BRANCH" \
+              --title "$title" --body-file target/ts-parity-drift/pr-body.md
+            pr="$(gh pr list --head "$DRIFT_BRANCH" --state open --json number --jq '.[0].number // empty')"
+          fi
+          accept_removals=false
+          if gh pr view "$pr" --json labels --jq '.labels[].name' | grep -qx TS_PARITY_ACCEPT_REMOVALS; then
+            accept_removals=true
+          fi
+          # Both sides list the same thing: the top-level *.json the mirror
+          # step replaces (rm -f *.json; cp *.json), nothing else the tree
+          # may keep beside them.
+          missing="$(comm -23 \
+            <(git ls-files tests/fixtures/ts-parity | grep -E '^tests/fixtures/ts-parity/[^/]+\.json$' | sort) \
+            <(cd target/ts-parity-drift/fixtures && find . -maxdepth 1 -name '*.json' | sed 's|^\./|tests/fixtures/ts-parity/|' | sort))"
+          if [ -n "${missing}" ] && [ "${accept_removals}" != true ]; then
+            {
+              echo "The regenerated set lacks committed fixtures; nothing is mirrored."
+              echo
+              echo '```text'
+              printf '%s\n' "${missing}"
+              echo '```'
+              echo
+              echo "If upstream dropped them on purpose, apply the label \`TS_PARITY_ACCEPT_REMOVALS\` to pull request #${pr:-?} and re-run."
+            } >> "$GITHUB_STEP_SUMMARY"
+            printf 'Regenerated set lacks committed fixtures (removals not accepted):\n%s\n' "${missing}" >&2
+            exit 1
+          fi
           rm -f tests/fixtures/ts-parity/*.json
           cp target/ts-parity-drift/fixtures/*.json tests/fixtures/ts-parity/
           git add -A tests/fixtures/ts-parity
@@ -90,19 +139,13 @@ jobs:
             git push origin "$DRIFT_BRANCH"
             changed=true
           fi
-          title="Parity drift: upstream ${TS_PARITY_TRACKING_REF} at ${sha:0:12}"
-          head -c 60000 target/ts-parity-drift/brief.md > target/ts-parity-drift/pr-body.md
-          pr="$(gh pr list --head "$DRIFT_BRANCH" --state open --json number --jq '.[0].number // empty')"
-          if [ -n "$pr" ]; then
-            gh pr edit "$pr" --title "$title" --body-file target/ts-parity-drift/pr-body.md
-          else
-            gh pr create --draft --base main --head "$DRIFT_BRANCH" \
-              --title "$title" --body-file target/ts-parity-drift/pr-body.md
-          fi
+          gh pr edit "$pr" --title "$title" --body-file target/ts-parity-drift/pr-body.md
           if [ "$changed" = true ]; then
             gh workflow run ci.yml --ref "$DRIFT_BRANCH"
           fi
 
       - name: Fail when the harness itself failed
         if: steps.parity.outcome == 'failure' && steps.result.outputs.drift != 'true'
-        run: exit 1
+        run: |
+          echo "verdict: ${(steps.result.outputs.verdict // 'generator-failed')}"
+          exit 1
