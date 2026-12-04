@@ -33,7 +33,7 @@ use std::thread;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 /// Operations added after protocol 1's first release; clients check `hello.features` before using them.
-const FEATURES: &[&str] = &["listFiles"];
+const FEATURES: &[&str] = &["listFiles", "fsyncdir"];
 /// noel's version, which `hello` and `--version` report.
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 const PING_INTERVAL: Duration = Duration::from_secs(5);
@@ -184,6 +184,7 @@ impl Server {
             }
             "truncate" => plain(fs::truncate(field(json, "path")?, number(json, "size")?)),
             "fsync" => plain(fs::fsync(field(json, "path")?)),
+            "fsyncdir" => plain(fs::fsync_dir(field(json, "path")?)),
             "rename" => plain(fs::rename(field(json, "path")?, field(json, "to")?)),
             "mkdir" => plain(fs::mkdir(field(json, "path")?, flag(json, "recursive"))),
             "rm" => plain(fs::rm(

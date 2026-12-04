@@ -17,9 +17,13 @@ import { fileURLToPath } from "node:url";
 
 
 
-// The reference checkout: DURABLE_REFERENCE_DIR (the Makefile's default
-// is the local pi checkout), /ts-reference in the fixture image.
-const REFERENCE = process.env.DURABLE_REFERENCE_DIR ?? "/home/noel/src/noeljackson/pi";
+// The reference checkout: /ts-reference in the fixture image, like every
+// other fixture; DURABLE_REFERENCE_DIR names another checkout for the
+// Makefile's `ts-parity-durable`, which runs this from a local pi clone.
+// It is never a fixed workstation path: one that is absent makes every
+// import below fail, and with the generator failing no Durable golden is
+// written at all.
+const REFERENCE = process.env.DURABLE_REFERENCE_DIR ?? "/ts-reference";
 
 const { BACKGROUND_CONTEXT } = await import(`${REFERENCE}/node_modules/@earendil-works/chord/src/context/index.ts`);
 const { createModels } = await import(`${REFERENCE}/packages/ai/src/models`);

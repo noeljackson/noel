@@ -14,6 +14,14 @@ out_dir="${TS_PARITY_DRIFT_DIR:-target/ts-parity-drift}"
 fresh_fixtures_dir="${out_dir}/fixtures"
 diff_file="${out_dir}/fixture.diff"
 brief_file="${out_dir}/brief.md"
+# The run's verdict, for the workflow to act on: `clean`, `drift` or
+# `generator-failed`. The workflow reads this file and nothing else, because a
+# diff cannot tell the two apart: a generator that failed and wrote fewer
+# files leaves a non-empty diff too, and mirroring that set deletes goldens
+# as though upstream had dropped them (PR #235).
+verdict_file="${out_dir}/verdict"
+# The image's generator log, so a failure names the generators that failed.
+generator_log="${out_dir}/generators.log"
 
 rm -rf "${out_dir}"
 mkdir -p "${fresh_fixtures_dir}" "${fixtures_dir}"
@@ -35,12 +43,45 @@ chord2_pin="$(sed -n 's/^CHORD2_REFERENCE_REF ?= //p' "${repo_root}/Makefile")"
 "${docker_bin}" run --rm "${TS_PARITY_IMAGE:-pi-ts-parity}" \
   git -C /ts-reference log --oneline "${chord2_pin}..HEAD" -- packages/chord > "${chord2_file}"
 
+# The image run fails when a generator fails, hangs or writes nothing
+# (scripts/ts-parity/run-fixtures.sh). Its status is the verdict's, not the
+# diff's: a failed generator leaves fewer files, and that is not drift.
+generators_status=0
 "${docker_bin}" run --rm \
   -v "${repo_root}/${fresh_fixtures_dir}:/fixtures" \
-  "${TS_PARITY_IMAGE:-pi-ts-parity}"
+  "${TS_PARITY_IMAGE:-pi-ts-parity}" 2>&1 | tee "${generator_log}" || generators_status=${PIPESTATUS[0]}
+
+if [ "${generators_status}" -ne 0 ]; then
+  printf 'generator-failed\n' > "${verdict_file}"
+  rm -rf "${fresh_fixtures_dir}"
+  mkdir -p "${fresh_fixtures_dir}"
+  {
+    printf '# TS Parity Drift Brief\n\n'
+    printf 'The fixture image failed, so no fixture was regenerated and nothing is mirrored.\n\n'
+    printf '## Reference\n\n'
+    printf -- '- Repository: `%s`\n' "${reference_repo}"
+    printf -- '- Ref: `%s`\n' "${tracking_ref}"
+    printf -- '- Commit: `%s`\n\n' "${reference_sha}"
+    printf '## Generators that failed\n\n'
+    printf '```text\n'
+    grep -E 'FAILED|removed partial|skipped here|Error|error:' "${generator_log}" || printf '(no failure line in the log; see the full run)\n'
+    printf '```\n\n'
+    printf 'A generator that fails, hangs or writes nothing is a defect in the harness or a reference it no longer runs against, never a change to mirror. Fix the generator, or port what it needs, and re-run.\n'
+  } > "${brief_file}"
+  printf 'TS parity fixture generation failed; nothing is mirrored.\n' >&2
+  printf 'Verdict: %s\n' "${verdict_file}" >&2
+  printf 'Agent brief: %s\n' "${brief_file}" >&2
+  exit 1
+fi
 
 fixtures_drift=0
 diff -ru "${fixtures_dir}" "${fresh_fixtures_dir}" > "${diff_file}" || fixtures_drift=1
+
+if [ "${fixtures_drift}" -eq 0 ] && [ ! -s "${chord2_file}" ]; then
+  printf 'clean\n' > "${verdict_file}"
+else
+  printf 'drift\n' > "${verdict_file}"
+fi
 
 if [ "${fixtures_drift}" -ne 0 ] || [ -s "${chord2_file}" ]; then
   {

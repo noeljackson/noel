@@ -406,6 +406,8 @@ const RETRYABLE_ERROR_PATTERNS: &[&str] = &[
     "admission ceiling",
     "rate.?limit",
     "too many requests",
+    // Bedrock's throttling exception (#12574).
+    "^throttling error:",
     // Mistral: "request rate increased too quickly" (#12434).
     "rate increased too quickly",
     // Status codes with word boundaries, so "50342" or "gpt-500" in an
@@ -425,6 +427,8 @@ const RETRYABLE_ERROR_PATTERNS: &[&str] = &[
     "upstream_stream_read_error",
     "stream was interrupted",
     "http/?2 stream failed",
+    // Gateway SSE failures (#12688).
+    "upstream.?sse.?stream.?failed",
     "network.?error",
     "connection.?error",
     "connection.?refused",
@@ -462,6 +466,9 @@ const RETRYABLE_ERROR_PATTERNS: &[&str] = &[
     // Mistral's `finish_reason: "error"` for a transient server failure
     // (#10487).
     "provider stopped with: error",
+    // Mistral's `finish_reason: "malformed_response"` for a truncated
+    // reply, retried like a native MALFORMED_RESPONSE stop.
+    "provider stopped with: malformed_response",
     // OpenRouter: "Provider returned an empty response", and its wrapper for
     // a provider that gave up, e.g. "The model stopped before completing the
     // response.".
@@ -519,6 +526,8 @@ const OVERFLOW_PATTERNS: &[&str] = &[
     // Anthropic request byte-size error code (HTTP 413), matched as a
     // complete ASCII identifier, not inside a longer one (#12438).
     r"(?<![a-z0-9_])request_too_large(?![a-z0-9_])",
+    // OpenCode Go's body-size limit (#12700).
+    r"decoded body exceeds \d+ bytes",
     r"input is too long for requested model",
     r"exceeds the context window",
     r"exceeds (?:the )?(?:model'?s )?maximum context length(?: of [\d,]+ tokens?|\s*\([\d,]+\))",

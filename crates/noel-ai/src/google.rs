@@ -103,7 +103,7 @@ pub(crate) fn google_headers(auth: &GoogleAuth<'_>) -> Result<HeaderMap, Provide
     // `google-vertex.ts` pass both through `httpOptions.headers`).
     headers.insert(
         "x-goog-api-client",
-        HeaderValue::from_static(REFERENCE_GOOGLE_GENAI_CLIENT),
+        HeaderValue::from_static(reference_google_genai_client()),
     );
     headers.insert(USER_AGENT, HeaderValue::from_str(pi_user_agent())?);
     Ok(headers)

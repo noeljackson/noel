@@ -493,8 +493,8 @@
         "max": "max"
       },
       "examples": [
-        "baseten/deepseek-ai/DeepSeek-V4-Flash-0731",
-        "baseten/deepseek-ai/DeepSeek-V4-Pro-0813"
+        "baseten/deepseek-ai/DeepSeek-V4-Pro-0813",
+        "baseten/moonshotai/Kimi-K3"
       ],
       "supported": [
         "off",
@@ -506,37 +506,6 @@
         "off": "off",
         "minimal": "low",
         "low": "low",
-        "medium": "high",
-        "high": "high",
-        "xhigh": "max",
-        "max": "max",
-        "invalid": "off"
-      }
-    },
-    {
-      "reasoning": true,
-      "thinkingLevelMap": {
-        "off": "none",
-        "minimal": null,
-        "low": null,
-        "medium": null,
-        "high": "high",
-        "xhigh": null,
-        "max": "max"
-      },
-      "examples": [
-        "baseten/deepseek-ai/DeepSeek-V4.1-Flash",
-        "baseten/deepseek-ai/DeepSeek-V4.1-Flash-Fast"
-      ],
-      "supported": [
-        "off",
-        "high",
-        "max"
-      ],
-      "clamp": {
-        "off": "off",
-        "minimal": "high",
-        "low": "high",
         "medium": "high",
         "high": "high",
         "xhigh": "max",
@@ -645,71 +614,6 @@
     {
       "reasoning": true,
       "thinkingLevelMap": {
-        "off": "none",
-        "minimal": null,
-        "low": null,
-        "medium": null,
-        "high": "high",
-        "xhigh": null,
-        "max": null
-      },
-      "examples": [
-        "baseten/nvidia/NVIDIA-Nemotron-3-Ultra-550B-A55B",
-        "fireworks/accounts/fireworks/models/hy4-flash"
-      ],
-      "supported": [
-        "off",
-        "high"
-      ],
-      "clamp": {
-        "off": "off",
-        "minimal": "high",
-        "low": "high",
-        "medium": "high",
-        "high": "high",
-        "xhigh": "high",
-        "max": "high",
-        "invalid": "off"
-      }
-    },
-    {
-      "reasoning": true,
-      "thinkingLevelMap": {
-        "off": "none",
-        "minimal": "minimal",
-        "low": "low",
-        "medium": "medium",
-        "high": "high",
-        "xhigh": "xhigh",
-        "max": "max"
-      },
-      "examples": [
-        "baseten/openai/gpt-oss-120b",
-        "fireworks/accounts/fireworks/models/inkling-2-small"
-      ],
-      "supported": [
-        "off",
-        "minimal",
-        "low",
-        "medium",
-        "high",
-        "xhigh",
-        "max"
-      ],
-      "clamp": {
-        "off": "off",
-        "minimal": "minimal",
-        "low": "low",
-        "medium": "medium",
-        "high": "high",
-        "xhigh": "xhigh",
-        "max": "max",
-        "invalid": "off"
-      }
-    },
-    {
-      "reasoning": true,
-      "thinkingLevelMap": {
         "off": null,
         "minimal": "minimal",
         "low": "low",
@@ -739,6 +643,37 @@
         "xhigh": "xhigh",
         "max": "max",
         "invalid": "minimal"
+      }
+    },
+    {
+      "reasoning": true,
+      "thinkingLevelMap": {
+        "off": "none",
+        "minimal": null,
+        "low": null,
+        "medium": null,
+        "high": "high",
+        "xhigh": null,
+        "max": "max"
+      },
+      "examples": [
+        "baseten/zai-org/GLM-5.2",
+        "zai/glm-5.2"
+      ],
+      "supported": [
+        "off",
+        "high",
+        "max"
+      ],
+      "clamp": {
+        "off": "off",
+        "minimal": "high",
+        "low": "high",
+        "medium": "high",
+        "high": "high",
+        "xhigh": "max",
+        "max": "max",
+        "invalid": "off"
       }
     },
     {
@@ -1017,6 +952,71 @@
         "medium": "high",
         "high": "high",
         "xhigh": "max",
+        "max": "max",
+        "invalid": "off"
+      }
+    },
+    {
+      "reasoning": true,
+      "thinkingLevelMap": {
+        "off": "none",
+        "minimal": null,
+        "low": null,
+        "medium": null,
+        "high": "high",
+        "xhigh": null,
+        "max": null
+      },
+      "examples": [
+        "fireworks/accounts/fireworks/models/hy4-flash",
+        "huggingface/tencent/Hy4"
+      ],
+      "supported": [
+        "off",
+        "high"
+      ],
+      "clamp": {
+        "off": "off",
+        "minimal": "high",
+        "low": "high",
+        "medium": "high",
+        "high": "high",
+        "xhigh": "high",
+        "max": "high",
+        "invalid": "off"
+      }
+    },
+    {
+      "reasoning": true,
+      "thinkingLevelMap": {
+        "off": "none",
+        "minimal": "minimal",
+        "low": "low",
+        "medium": "medium",
+        "high": "high",
+        "xhigh": "xhigh",
+        "max": "max"
+      },
+      "examples": [
+        "fireworks/accounts/fireworks/models/inkling-2-small",
+        "openrouter/particle-ai/particle-1"
+      ],
+      "supported": [
+        "off",
+        "minimal",
+        "low",
+        "medium",
+        "high",
+        "xhigh",
+        "max"
+      ],
+      "clamp": {
+        "off": "off",
+        "minimal": "minimal",
+        "low": "low",
+        "medium": "medium",
+        "high": "high",
+        "xhigh": "xhigh",
         "max": "max",
         "invalid": "off"
       }
@@ -1342,7 +1342,7 @@
       },
       "examples": [
         "huggingface/ibm-granite/granite-4.2-8b",
-        "huggingface/tencent/Hy3"
+        "opencode-go/hy3"
       ],
       "supported": [
         "off",
@@ -1403,8 +1403,8 @@
         "max": null
       },
       "examples": [
-        "huggingface/XiaomiMiMo/MiMo-V2.5",
-        "huggingface/XiaomiMiMo/MiMo-V2.5-Pro"
+        "huggingface/XiaomiMiMo/MiMo-V2.6-Flash-RL",
+        "huggingface/XiaomiMiMo/MiMo-V2.6-Pro-RL"
       ],
       "supported": [
         "off",
@@ -1670,35 +1670,6 @@
         "xhigh": "high",
         "max": "high",
         "invalid": "off"
-      }
-    },
-    {
-      "reasoning": true,
-      "thinkingLevelMap": {
-        "off": null,
-        "minimal": null,
-        "low": null,
-        "medium": "medium",
-        "high": "high",
-        "xhigh": null,
-        "max": null
-      },
-      "examples": [
-        "openrouter/nex-agi/nex-n2.6"
-      ],
-      "supported": [
-        "medium",
-        "high"
-      ],
-      "clamp": {
-        "off": "medium",
-        "minimal": "medium",
-        "low": "medium",
-        "medium": "medium",
-        "high": "high",
-        "xhigh": "high",
-        "max": "high",
-        "invalid": "medium"
       }
     },
     {
