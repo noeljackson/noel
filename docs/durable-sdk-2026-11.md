@@ -186,6 +186,38 @@ The tagged unions of upstream's `32c71a6d4` are complete in the SDK
 scenario in `scripts/ts-parity/durable-fixture.ts` that runs upstream's
 example beside it, and a golden.
 
+### Plan mode, scoped
+
+Upstream ships plan mode as an example (`26-plan-mode.ts`), not as API: about
+forty lines of product code over four primitives. The user switches a
+conversation into a read-only planning mode, the agent writes a plan into
+the extension's own document, and switching back restores the full tool set.
+What those four primitives are, and what noel-durable has:
+
+1. **A conversation-scoped, rewindable, forkable document.** Upstream's
+   `defineDoc` carries `scope: "conversation"`, `history: "rewindable"`,
+   `fork: "asOf"` (a fork keeps the plan it had at the fork entry),
+   `checkpointWhen` and `initial`. noel's `define_doc(name, version)` is a
+   typed key-value store (`set` / `delete` under a key) with none of those
+   semantics; a plan kept in it would rewind or fork only if the embedder
+   did that by hand. **To port.**
+2. **A tool that commits to the document and ends the run.** `ToolResult`
+   has `output`, `is_error` and `park`; upstream's has `control: { terminate }`
+   as well, which is how `submit_plan` stops the turn. **To port.**
+3. **A prompt section an extension contributes** (`section("plan_mode", ...)`),
+   so the model is told it is in plan mode. **To port.**
+4. **Reconfiguring a live conversation's agent** (`root.configure({ extensions:
+   { add }, tools })`): swap the tool set, add an extension, and have the
+   model see the change as a system-prompt diff (`toolsAdded`,
+   `toolsRemoved`). This is the primitive the mode *is*; noel's tools are
+   fixed at `Harness::open`. **To port, and the largest of the four.**
+
+Slice 10, then, in that order: `control` on `ToolResult` (small, and useful
+alone); document scope, history and fork semantics; `section`; and
+`configure`, with example 26 as its golden. The todo list a harness shows its
+user is this same document with a status per step, read by a client; it
+belongs to whichever host renders it, not to the SDK, once these four exist.
+
 ## First consumer
 
 A control plane that takes a security request, runs noel sessions in
