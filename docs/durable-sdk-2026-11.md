@@ -148,6 +148,44 @@ embedding host, conversations and forks, task recovery, sleep, signals,
 suspendable tools, child ownership, documents, graph inspection, commit
 observation, read-only opening and all three generation hook points.
 
+### What the goldens cover, and what they do not
+
+The nineteen `durable-*.json` goldens are noel's own scenarios, run through
+upstream's Harness at the reference commit; nine name an upstream example
+they derive from (`13-chat`, `17-print`, `19-inbox`, `33-turn-limit`,
+`01-documents`, `46-after-tools`, and the task, signal and park tests). The
+slices above list the upstream examples each was meant to be gated by, and
+not all of those examples run as goldens. Regenerated at `e00d10b5cc01`
+(2026-12-06) after the generator was fixed to speak the tagged unions,
+seventeen of the nineteen are byte-identical to `841dc6050` apart from the
+recorded commit: the port is faithful for what they exercise.
+
+Upstream has 47 examples (`packages/durable/test/examples`). What noel's
+API covers without a golden of its own, and what it does not cover, as of
+that commit:
+
+| Upstream example | noel-durable | Golden |
+| --- | --- | --- |
+| 00 conversation, 01 documents, 02 forks, 05 harness, 07 handles | ported | `chat`, `documents`, `forks`, `harnessMany` |
+| 11 tasks, 12 recovery, 13 chat, 17 print, 19 inbox, 33 turn limit | ported | `tasks`, `taskRecovery`, `chat`, `print`, `inbox`, `turnLimit` |
+| 23 child tasks, 38 signals, 40/41 parks, 42 parallel children | ported | `childTasks`, `taskSignals`, `toolParks`, `taskSleep` |
+| 32 after-run, 45 on-yield, 46 after-tools | ported | `afterRun`, `onYield`, `afterTools` |
+| 20 late join, 31 transcript | view; the server's, not the SDK's | none |
+| 24 compaction | `noel-core`'s, not the SDK's | none |
+| 26 plan mode | **not in the SDK** (documents exist; the read-only mode and the plan document do not) | none |
+| 29 tool override and wraps | **not ported** (`wraps`, the tool/section decoration) | none |
+| 44 approval gate | gates exist (`GateDecision::Allow`, `Block`, `Park`, used by the driver); the approvals extension, the thing a host writes, does not | none |
+| 21/22 subagents, 43 subagent waits | children exist; the subagent tool and its conversation do not | none |
+| 34 submit in commit, 36 views, 37 registry, 35 on the store, 28 sandbox, 30 reload, 09 registry reload | **not ported** (the store, Chord objects, registry reload) | none |
+| 06 configuration, 08 context, 10 extension state, 14 system prompt, 16 coding tools, 25 coding agent | partly: `noel-core`'s session provides these outside the SDK | none |
+
+The tagged unions of upstream's `32c71a6d4` are complete in the SDK
+(`SignalState`, parks, `admit`); `wraps`, `beforeCompact` and
+`CommitResult` are not exposed, so there was nothing to tag. Each row marked
+**not ported** is a slice of its own: an API in `crates/noel-durable`, a
+scenario in `scripts/ts-parity/durable-fixture.ts` that runs upstream's
+example beside it, and a golden.
+
 ## First consumer
 
 A control plane that takes a security request, runs noel sessions in
