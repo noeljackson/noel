@@ -430,9 +430,8 @@ impl RegistryHost {
         if state.get("expired") == Some(&Value::Bool(true)) {
             return Some(SignalState::Expired);
         }
-        serde_json::from_value(state.get("value")?.clone())
-            .ok()
-            .map(SignalState::Value)
+        let value = serde_json::from_value(state.get("value")?.clone()).ok()?;
+        Some(SignalState::Value { value })
     }
 
     pub(crate) fn signal(&self, id: &str, signal: &str, key: &str, value: Value) -> SignalResult {
