@@ -7,5 +7,9 @@ license.workspace = true
 [dependencies]
 serde_json.workspace = true
 
+[dev-dependencies]
+# The model catalog's recorded sources are verified by hash in the tests.
+sha2.workspace = true
+
 [lints]
 workspace = true

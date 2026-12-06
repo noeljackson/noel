@@ -458,7 +458,7 @@
       "expected": {
         "model": {
           "provider": "minimax",
-          "id": "MiniMax-M3.1-Flash"
+          "id": "MiniMax-M4"
         },
         "thinkingLevel": null,
         "warning": null,
@@ -534,10 +534,13 @@
         "authenticated": []
       },
       "expected": {
-        "model": null,
+        "model": {
+          "provider": "vercel-ai-gateway",
+          "id": "zai/glm-5v-turbo"
+        },
         "thinkingLevel": null,
         "warning": null,
-        "error": "Model \"glm-5\" is ambiguous across providers: qwen-token-plan-cn/glm-5, qwen-token-plan/glm-5. No matching provider is authenticated. Use --provider or provider/model."
+        "error": null
       }
     },
     {
@@ -1613,6 +1616,21 @@
           },
           {
             "provider": "openrouter",
+            "id": "anthropic/claude-mythos-5",
+            "thinkingLevel": null
+          },
+          {
+            "provider": "openrouter",
+            "id": "anthropic/claude-mythos-5.1",
+            "thinkingLevel": null
+          },
+          {
+            "provider": "openrouter",
+            "id": "anthropic/claude-mythos-5.2",
+            "thinkingLevel": null
+          },
+          {
+            "provider": "openrouter",
             "id": "anthropic/claude-opus-4.1",
             "thinkingLevel": null
           },
@@ -2024,6 +2042,21 @@
           {
             "provider": "openrouter",
             "id": "anthropic/claude-haiku-5.5",
+            "thinkingLevel": null
+          },
+          {
+            "provider": "openrouter",
+            "id": "anthropic/claude-mythos-5",
+            "thinkingLevel": null
+          },
+          {
+            "provider": "openrouter",
+            "id": "anthropic/claude-mythos-5.1",
+            "thinkingLevel": null
+          },
+          {
+            "provider": "openrouter",
+            "id": "anthropic/claude-mythos-5.2",
             "thinkingLevel": null
           },
           {
@@ -2517,6 +2550,11 @@
           {
             "provider": "minimax",
             "id": "MiniMax-M3.1-Flash",
+            "thinkingLevel": null
+          },
+          {
+            "provider": "minimax",
+            "id": "MiniMax-M4",
             "thinkingLevel": null
           },
           {

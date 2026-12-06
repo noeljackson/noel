@@ -22,7 +22,12 @@ export async function builtinModelRuntime() {
 }
 
 /** The fixture header every parity fixture carries. */
-export function fixtureSource(script: string) {
+export function fixtureSource(script: string): {
+	repository: string;
+	ref: string;
+	script: string;
+	catalogSources?: { recordedAt: string; manifest: string };
+} {
 	return {
 		repository: "https://github.com/earendil-works/pi",
 		ref: "main",

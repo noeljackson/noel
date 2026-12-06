@@ -45,6 +45,36 @@ Refresh committed fixtures from upstream:
 make ts-parity-update
 ```
 
+### The model catalog's sources
+
+`model-catalog.json` is built from listings the model providers publish, which
+upstream's `generate-models` fetches when the reference image is built: models.dev
+(two endpoints), OpenRouter (three), the Vercel AI Gateway, NVIDIA NIM and
+Radius. Upstream keeps no copy of them, so the fixture used to be a snapshot of
+the build's moment and changed with pricing and listings every day, whatever
+upstream committed.
+
+Those eight responses are recorded in
+`tests/fixtures/ts-parity/model-catalog-sources/` and replayed at every image
+build (`scripts/ts-parity/model-catalog-sources.mjs`, as a `fetch` preload for
+the generate step). The fixture's `source.catalogSources.recordedAt` is the
+recording's time, so a diff in `model-catalog.json`, `model-resolution.json` or
+`model-thinking.json` means the reference commit or the recording moved.
+
+A URL the recording does not have fails the image build with the command that
+records it; it never reaches the network. To move the catalog's data on
+purpose:
+
+```bash
+make model-catalog-snapshot   # re-record, then verify the recording
+make ts-parity-update         # regenerate the fixtures from it
+make parity-check
+```
+
+Re-record on a cadence (weekly is enough), not per build: each recording is a
+reviewable change to the catalog's data, and the point of recording is that the
+data moves only when someone says so.
+
 Check for drift without accepting it:
 
 ```bash
