@@ -2,7 +2,7 @@
 	"source": {
 		"repository": "https://github.com/earendil-works/pi",
 		"ref": "main",
-		"commit": "841dc6050b5f0014733ee40436f8ad7cf80c93fe",
+		"commit": "e00d10b5cc01072b4e91c323ed90b67d6cd5995f",
 		"package": "packages/durable",
 		"script": "/ts-parity/durable-fixture.ts"
 	},
@@ -22,6 +22,7 @@
 				},
 				"states": [
 					{
+						"kind": "value",
 						"value": {
 							"text": "yes"
 						}
@@ -38,6 +39,7 @@
 			},
 			"states": [
 				{
+					"kind": "value",
 					"value": {
 						"text": "early"
 					}
@@ -53,6 +55,7 @@
 			"states": [
 				null,
 				{
+					"kind": "value",
 					"value": {
 						"text": "bee"
 					}
@@ -67,7 +70,7 @@
 				},
 				"states": [
 					{
-						"expired": true
+						"kind": "expired"
 					}
 				]
 			}

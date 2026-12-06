@@ -610,8 +610,11 @@ async function toolParks(): Promise<Json> {
 		execute: async (_args: object, api: any) => {
 			runs.push({ wake: (api.wake ?? null) as Json, checkpoint: (api.checkpoint ?? null) as Json });
 			const state = await api.readSignal(Done, "build", BACKGROUND_CONTEXT);
-			if (state !== undefined && "value" in state) return { output: [{ type: "text", text: state.value }] };
-			return { sleep: { signals: [Done.key("build")], checkpoint: { attempt: 1 } } };
+			// A tagged `SignalState` (upstream 32c71a6d4): `{ kind: "value", value }` or `{ kind: "expired" }`.
+			if (state !== undefined && state.kind === "value") return { output: [{ type: "text", text: state.value }] };
+			// A park is flat and tagged (the same commit): kind `sleep`, with `until`, `signals` and
+			// `checkpoint` beside it, where it was nested under `sleep`. A result has no `kind`.
+			return { kind: "sleep", signals: [Done.key("build")], checkpoint: { attempt: 1 } };
 		},
 	});
 	const faux = fauxProvider();
@@ -843,7 +846,7 @@ async function onYield(): Promise<Json> {
 	registry.install(defineExtension({
 		name: "review",
 		tasks: [Review],
-		hooks: [hook(GenerationTask, { onYield: () => ({ tasks: [hookTask(Review, null)] }) })],
+		hooks: [hook(GenerationTask, { onYield: () => ({ kind: "tasks", tasks: [hookTask(Review, null)] }) })],
 	}));
 	const faux = fauxProvider();
 	faux.setResponses([fauxAssistantMessage("reviewed answer")]);
