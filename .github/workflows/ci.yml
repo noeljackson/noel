@@ -4,7 +4,13 @@ on:
   push:
     branches: [main]
   pull_request:
-    branches: [main]
+    # `main`, and the root of a stack: a pull request based on a drift branch
+    # (a slice stacked on #238) is evaluated too, not only the one that
+    # reaches `main` directly. Before this, retargeting a PR onto the stack
+    # root silently stopped its CI.
+    branches:
+      - main
+      - "parity/drift-*"
   # The parity drift job dispatches CI on its bot branch: pull requests opened
   # with GITHUB_TOKEN do not trigger pull_request workflows.
   workflow_dispatch:
