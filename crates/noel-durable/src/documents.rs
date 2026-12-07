@@ -9,6 +9,7 @@ use serde_json::Value;
 pub struct Document<T> {
     pub name: &'static str,
     pub version: u32,
+    pub history: noel_core::DocumentHistory,
     _marker: PhantomData<fn() -> T>,
 }
 
@@ -19,10 +20,24 @@ impl<T> Clone for Document<T> {
     }
 }
 
+/// A document that keeps only its current state.
 pub const fn define_doc<T>(name: &'static str, version: u32) -> Document<T> {
     Document {
         name,
         version,
+        history: noel_core::DocumentHistory::Latest,
+        _marker: PhantomData,
+    }
+}
+
+/// A document whose past stays addressable: read as of the latest rewind
+/// or undo, as upstream's `history: "rewindable"` documents are (the plan
+/// of a plan mode is the example).
+pub const fn define_rewindable_doc<T>(name: &'static str, version: u32) -> Document<T> {
+    Document {
+        name,
+        version,
+        history: noel_core::DocumentHistory::Rewindable,
         _marker: PhantomData,
     }
 }

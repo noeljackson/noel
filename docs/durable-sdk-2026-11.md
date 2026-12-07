@@ -219,12 +219,41 @@ the extension's own document, and switching back restores the full tool set.
 What those four primitives are, and what noel-durable has:
 
 1. **A conversation-scoped, rewindable, forkable document.** Upstream's
-   `defineDoc` carries `scope: "conversation"`, `history: "rewindable"`,
-   `fork: "asOf"` (a fork keeps the plan it had at the fork entry),
-   `checkpointWhen` and `initial`. noel's `define_doc(name, version)` is a
-   typed key-value store (`set` / `delete` under a key) with none of those
-   semantics; a plan kept in it would rewind or fork only if the embedder
-   did that by hand. **To port.**
+   `defineDoc` declares three axes: `scope` (`session`, `conversation`,
+   `task`), `history` (`latest`, or `rewindable`, whose past states stay
+   addressable for as-of reads), and for a conversation document `fork`
+   (`asOf`, which keeps the document as it was at the fork entry; `current`;
+   `initial`), beside `initial`, `migrate` and `checkpointWhen`. noel's
+   `define_doc(name, version)` is a typed key-value store with none of
+   them. **`history` is ported** (`DocumentHistory::{Latest, Rewindable}`,
+   `define_rewindable_doc`): a rewindable document is read as of the latest
+   rewind or undo. The design, from what the engine has:
+
+   - The journal already records every `Documents { writes }` in order, and
+     the history (`noel-core/src/history.rs`) is a function of the journal
+     whose entry ids survive compaction and undo, since an undo is a `Reset`
+     marker and not a deletion. A `Documents` record is not an entry but has
+     a definite place between entries. So "the document as of entry N" is
+     the writes replayed up to the record that made entry N, and is exact.
+   - A **rewindable** document is read as of the rewind's entry: `rewind_to`
+     truncates messages and leaves `documents` alone, so after an undo a
+     latest-only plan is the newest one beside an older transcript.
+     `SessionStore::document_timeline` replays the journal once and gives
+     the documents as of the latest `Reset` entry; `Runtime::document_value`
+     reads by history, and every read path of the SDK (a tool, a task, a
+     harness) carries the document's history to it. Read afresh each time,
+     so a live session and a reopened one agree; nothing is counted beside
+     the journal that could drift from it.
+   - A fork **as of** an entry is the same replay up to that entry, into the
+     new conversation. **Not in this slice:** noel forks at the saved end
+     only today (recorded in `multi.rs`), and fork-at-an-entry is what
+     `asOf` needs; the replay gives it without a new storage format, and it
+     is the next slice of this primitive.
+   - `latest` and `current`/`initial` are the degenerate cases of the same
+     replay (the end, the end, nothing).
+   - `checkpointWhen` and `migrate` are not in this slice: noel stores whole
+     values, not deltas, so there is no base to checkpoint; `migrate` comes
+     with a stored `version`, which `define_doc` has.
 2. **A tool that commits to the document and ends the run.** `ToolResult`
    has `output`, `is_error` and `park`; upstream's has `control: { terminate }`
    as well, which is how `submit_plan` stops the turn. **To port.**

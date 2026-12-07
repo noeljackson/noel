@@ -30,7 +30,7 @@ mod tools;
 
 pub use clock::Clock;
 pub use commits::{CommitPublication, CommitSubscription};
-pub use documents::{define_doc, Document, DocumentBatch};
+pub use documents::{define_doc, define_rewindable_doc, Document, DocumentBatch};
 pub use events::{Outcome, OwnedEvent};
 pub use hooks::{HookPoint, HookRegistry, HookTask, RunSummary};
 pub use inspection::{
@@ -38,6 +38,7 @@ pub use inspection::{
     TaskGraphState, TaskGraphWatch, TaskInspection, TaskInspectionState,
 };
 pub use multi::{Backend, MultiHarness, MultiOptions};
+pub use noel_core::DocumentHistory;
 pub use noel_providers::ModelSpec;
 pub use provider::{ProviderOptions, ProviderResolver, ProviderSource};
 pub use sqlite::SqliteJournal;
@@ -478,7 +479,12 @@ impl Conversation<'_> {
         document: &Document<T>,
         key: &str,
     ) -> Option<T> {
-        documents::decode(self.harness.driver.document_read(document.name, key).await)
+        documents::decode(
+            self.harness
+                .driver
+                .document_read(document.name, key, document.history)
+                .await,
+        )
     }
 
     pub async fn write_document<T: serde::Serialize>(

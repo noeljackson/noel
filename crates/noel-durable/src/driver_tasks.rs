@@ -541,23 +541,26 @@ async fn invoke(
         },
         {
             let actions = actions.clone();
-            Arc::new(move |document: String, key: String| {
-                let actions = actions.clone();
-                Box::pin(async move {
-                    let (reply, done) = tokio::sync::oneshot::channel();
-                    if actions
-                        .send(InvocationAction::ReadDocument {
-                            document,
-                            key,
-                            reply,
-                        })
-                        .is_err()
-                    {
-                        return None;
-                    }
-                    done.await.ok().flatten()
-                }) as crate::tasks::ReadFuture
-            })
+            Arc::new(
+                move |document: String, key: String, history: noel_core::DocumentHistory| {
+                    let actions = actions.clone();
+                    Box::pin(async move {
+                        let (reply, done) = tokio::sync::oneshot::channel();
+                        if actions
+                            .send(InvocationAction::ReadDocument {
+                                document,
+                                key,
+                                history,
+                                reply,
+                            })
+                            .is_err()
+                        {
+                            return None;
+                        }
+                        done.await.ok().flatten()
+                    }) as crate::tasks::ReadFuture
+                },
+            )
         },
     );
     drop(actions);
@@ -618,15 +621,12 @@ async fn invoke(
             Some(InvocationAction::ReadDocument {
                 document,
                 key,
+                history,
                 reply,
             }) => {
                 let value = controller
                     .runtime()
-                    .session()
-                    .documents
-                    .get(&document)
-                    .and_then(|document| document.get(&key))
-                    .cloned();
+                    .document_value(&document, &key, history);
                 let _ = reply.send(value);
             }
             None => finished = true,
@@ -662,6 +662,7 @@ enum InvocationAction {
     ReadDocument {
         document: String,
         key: String,
+        history: noel_core::DocumentHistory,
         reply: tokio::sync::oneshot::Sender<Option<Value>>,
     },
 }

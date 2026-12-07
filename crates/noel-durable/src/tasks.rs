@@ -72,7 +72,8 @@ pub(crate) struct TaskRuntime {
     create: Arc<dyn Fn(String, Value, bool) -> CreateFuture + Send + Sync>,
     wait: Arc<dyn Fn(String) -> RecordFuture + Send + Sync>,
     abort: Arc<dyn Fn(String) -> UnitFuture + Send + Sync>,
-    read_document: Arc<dyn Fn(String, String) -> ReadFuture + Send + Sync>,
+    read_document:
+        Arc<dyn Fn(String, String, noel_core::DocumentHistory) -> ReadFuture + Send + Sync>,
 }
 
 impl TaskRuntime {
@@ -82,7 +83,9 @@ impl TaskRuntime {
         create: Arc<dyn Fn(String, Value, bool) -> CreateFuture + Send + Sync>,
         wait: Arc<dyn Fn(String) -> RecordFuture + Send + Sync>,
         abort: Arc<dyn Fn(String) -> UnitFuture + Send + Sync>,
-        read_document: Arc<dyn Fn(String, String) -> ReadFuture + Send + Sync>,
+        read_document: Arc<
+            dyn Fn(String, String, noel_core::DocumentHistory) -> ReadFuture + Send + Sync,
+        >,
     ) -> Self {
         TaskRuntime {
             commit,
@@ -212,7 +215,12 @@ impl<I, S> TaskContext<I, S> {
         document: &crate::documents::Document<T>,
         key: &str,
     ) -> Option<T> {
-        let value = (self.runtime.read_document)(document.name.to_owned(), key.to_owned()).await;
+        let value = (self.runtime.read_document)(
+            document.name.to_owned(),
+            key.to_owned(),
+            document.history,
+        )
+        .await;
         crate::documents::decode(value)
     }
 

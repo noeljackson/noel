@@ -5406,3 +5406,185 @@ fn a_stored_result_without_control_asks_nothing() {
         serde_json::json!({"id":"call-1","name":"read","result":"ok","is_error":false})
     );
 }
+
+fn write(store: &SessionStore, doc: &str, key: &str, value: Value) {
+    store
+        .record_documents(vec![DurableDocumentWrite {
+            document: doc.to_owned(),
+            key: key.to_owned(),
+            value: Some(value),
+        }])
+        .expect("record documents");
+}
+
+fn user(store: &SessionStore, text: &str) {
+    store
+        .record_message(ConversationMessage {
+            thinking: String::new(),
+            role: MessageRole::User,
+            content: text.to_owned(),
+            media: Vec::new(),
+            tool_call_id: None,
+            tool_name: None,
+            tool_calls: Vec::new(),
+            aborted: false,
+        })
+        .expect("record message");
+}
+
+/// The document timeline is read from the journal: the documents as of the
+/// latest rewind are the writes before that rewind's entry, the end holds
+/// every write, and a live store and a reopened one say the same.
+#[test]
+fn document_timeline_reads_the_rewind_from_the_journal() {
+    let base = std::env::temp_dir().join(format!("noel-doc-timeline-{}", new_session_id()));
+    let (store, _fresh) =
+        SessionStore::create(&base, PathBuf::from("/repo")).expect("create session");
+
+    // A prompt, a plan, a second prompt.
+    user(&store, "plan the port");
+    store
+        .record_message(ConversationMessage {
+            thinking: String::new(),
+            role: MessageRole::Assistant,
+            content: String::new(),
+            media: Vec::new(),
+            tool_call_id: None,
+            tool_name: None,
+            tool_calls: vec![ChatToolCall {
+                id: "call-1".to_owned(),
+                name: "submit_plan".to_owned(),
+                arguments: "{}".to_owned(),
+            }],
+            aborted: false,
+        })
+        .expect("assistant");
+    write(
+        &store,
+        "app.plan",
+        "steps",
+        serde_json::json!(["read PORT"]),
+    );
+    user(&store, "actually, also the host");
+
+    let before_undo = store.document_timeline().expect("timeline");
+    assert_eq!(before_undo.rewound_at_entry, None, "nothing was rewound");
+    assert_eq!(before_undo.entries, 3, "user, assistant, user");
+    assert_eq!(before_undo.as_of_rewind, None, "nothing to be as of");
+
+    // Undo the second turn: back to the end of the first. Then a new plan
+    // is written beside the older transcript.
+    // The state the rewind acts on is the journal's, reopened as a host
+    // reopening a session would have it.
+    let (store, mut state) = SessionStore::open(store.path().to_path_buf()).expect("reopen");
+    store
+        .record_rewind(&mut state, 2, Vec::new())
+        .expect("rewind");
+    write(
+        &store,
+        "app.plan",
+        "steps",
+        serde_json::json!(["read PORT", "read HOST"]),
+    );
+
+    let after = store.document_timeline().expect("timeline");
+    assert_eq!(
+        after.rewound_at_entry,
+        Some(4),
+        "the rewind is the fourth entry"
+    );
+    assert_eq!(
+        after.as_of_rewind.as_ref().expect("as of the rewind")["app.plan"]["steps"],
+        serde_json::json!(["read PORT"]),
+        "as of the rewind, the plan is the first one"
+    );
+    // The end holds every write: read from the journal, as a client would.
+    let (_end_store, end_state) = SessionStore::open(store.path().to_path_buf()).expect("open");
+    assert_eq!(
+        end_state.documents["app.plan"]["steps"],
+        serde_json::json!(["read PORT", "read HOST"]),
+        "the end holds the newer plan too"
+    );
+    assert_eq!(
+        end_state.messages.len(),
+        2,
+        "the rewind kept the first turn's two messages"
+    );
+
+    // A reopened store reads the journal and says the same.
+    let path = store.path().to_path_buf();
+    let (reopened, _state) = SessionStore::open(path).expect("reopen");
+    assert_eq!(reopened.document_timeline().expect("timeline"), after);
+
+    let _ = std::fs::remove_dir_all(base);
+}
+
+/// A rewindable document is read as of the rewind and a latest-only one as
+/// of the end, through the one read every document read path uses
+/// (`Runtime::document_value`), across a real undo.
+#[tokio::test]
+async fn a_rewindable_document_reads_as_of_the_rewind_and_a_latest_one_as_of_the_end() {
+    let base = std::env::temp_dir().join(format!("noel-doc-history-{}", new_session_id()));
+    let (store, state) =
+        SessionStore::create(&base, PathBuf::from("/repo")).expect("create session");
+    let mut runtime = Runtime::new(state, ReloadableSystems::default());
+    runtime.set_store(store);
+
+    let user = |runtime: &mut Runtime, text: &str| {
+        runtime
+            .push_message(ConversationMessage {
+                thinking: String::new(),
+                role: MessageRole::User,
+                content: text.to_owned(),
+                media: Vec::new(),
+                tool_call_id: None,
+                tool_name: None,
+                tool_calls: Vec::new(),
+                aborted: false,
+            })
+            .expect("push message");
+    };
+    let write = |runtime: &mut Runtime, steps: Value| {
+        runtime
+            .save_documents(vec![DurableDocumentWrite {
+                document: "app.plan".to_owned(),
+                key: "steps".to_owned(),
+                value: Some(steps),
+            }])
+            .expect("commit documents");
+    };
+
+    // Turn one: a prompt and its plan.
+    user(&mut runtime, "plan the port");
+    write(&mut runtime, serde_json::json!(["read PORT"]));
+    let turn_one = runtime.session().messages.len();
+
+    // Turn two: another prompt, undone again before any plan is written.
+    user(&mut runtime, "actually, also the host");
+    runtime
+        .rewind_keeping_files(turn_one)
+        .expect("undo the second turn");
+    // A new plan is written beside the older transcript.
+    write(&mut runtime, serde_json::json!(["read PORT", "read HOST"]));
+
+    assert_eq!(
+        runtime.session().messages.len(),
+        turn_one,
+        "the transcript is back at the first turn"
+    );
+    assert_eq!(
+        runtime.document_value("app.plan", "steps", DocumentHistory::Rewindable),
+        Some(serde_json::json!(["read PORT"])),
+        "a rewindable plan is the one as of the rewind"
+    );
+    assert_eq!(
+        runtime.document_value("app.plan", "steps", DocumentHistory::Latest),
+        Some(serde_json::json!(["read PORT", "read HOST"])),
+        "a latest-only document is the newest write"
+    );
+    assert_eq!(
+        runtime.document_value("app.plan", "missing", DocumentHistory::Rewindable),
+        None
+    );
+    let _ = std::fs::remove_dir_all(base);
+}
