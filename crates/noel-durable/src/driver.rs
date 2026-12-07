@@ -97,6 +97,10 @@ enum Request {
         history: noel_core::DocumentHistory,
         reply: oneshot::Sender<Option<Value>>,
     },
+    /// The history with its entry ids, as the journal holds it.
+    History {
+        reply: oneshot::Sender<Vec<noel_core::history::Entry>>,
+    },
     DocumentCommit {
         writes: Vec<noel_core::DurableDocumentWrite>,
         reply: oneshot::Sender<Result<(), String>>,
@@ -279,6 +283,16 @@ impl Handle {
 
     pub(crate) fn resume(&self) {
         let _ = self.requests.send(Request::Resume);
+    }
+
+    /// The history's entries with their ids (see [`history_entries`]); the
+    /// ids are what a fork at an entry names.
+    pub(crate) async fn history(&self) -> Vec<noel_core::history::Entry> {
+        let (reply, done) = oneshot::channel();
+        if self.requests.send(Request::History { reply }).is_err() {
+            return Vec::new();
+        }
+        done.await.unwrap_or_default()
     }
 
     pub(crate) async fn document_read(
@@ -629,6 +643,14 @@ async fn driver(
                     .document_value(&document, &key, history);
                 let _ = reply.send(value);
             }
+
+            Request::History { reply } => {
+                let path = controller
+                    .runtime()
+                    .store()
+                    .map(|store| store.path().to_path_buf());
+                let _ = reply.send(path.map_or_else(Vec::new, |path| history_entries(&path)));
+            }
             Request::DocumentCommit { writes, reply } => {
                 if read_only {
                     let _ = reply.send(Err("the harness is read-only".into()));
@@ -908,6 +930,14 @@ async fn hook_request(controller: &mut SessionController<SdkHost>, request: Requ
                 .document_value(&document, &key, history);
             let _ = reply.send(value);
         }
+
+        Request::History { reply } => {
+            let path = controller
+                .runtime()
+                .store()
+                .map(|store| store.path().to_path_buf());
+            let _ = reply.send(path.map_or_else(Vec::new, |path| history_entries(&path)));
+        }
         Request::DocumentCommit { reply, .. } => {
             let _ = reply.send(Err("hook tasks are active".into()));
         }
@@ -921,6 +951,23 @@ async fn hook_request(controller: &mut SessionController<SdkHost>, request: Requ
 
 /// What arrived while the run worked, applied through `Busy` (the
 /// worker's `busy_command`).
+/// The history's entries with their ids, from the journal at `path`: the
+/// records the engine reads, pushed into a `History`, which numbers them
+/// as it does for a client's view. A message is rendered as the engine
+/// serialises it; the ids and kinds are what a fork at an entry needs.
+fn history_entries(path: &std::path::Path) -> Vec<noel_core::history::Entry> {
+    let Ok(records) = noel_core::SessionStore::read_history(path) else {
+        return Vec::new();
+    };
+    let mut history = noel_core::history::History::default();
+    for record in &records {
+        history.push(record, |message, _failed| {
+            serde_json::to_value(message).unwrap_or(serde_json::Value::Null)
+        });
+    }
+    history.entries().to_vec()
+}
+
 fn busy_request(request: Request, run: &mut Busy<'_, SdkHost>) {
     match request {
         Request::Submit { input, id, reply } => {
@@ -1052,6 +1099,15 @@ fn busy_request(request: Request, run: &mut Busy<'_, SdkHost>) {
                 .as_ref()
                 .and_then(|host| host.read_document(&document, &key, history));
             let _ = reply.send(value);
+        }
+
+        Request::History { reply } => {
+            let path = run
+                .host()
+                .tool_runtime
+                .as_ref()
+                .and_then(|host| host.journal_path());
+            let _ = reply.send(path.map_or_else(Vec::new, |path| history_entries(&path)));
         }
         Request::DocumentCommit { reply, .. } => {
             let _ = reply.send(Err("a run is active; document writes wait for idle".into()));

@@ -5,12 +5,44 @@ use std::marker::PhantomData;
 use noel_core::DurableDocumentWrite;
 use serde_json::Value;
 
+/// What a fork of the conversation makes of the document (upstream `fork`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DocFork {
+    /// The value the parent had at the entry the fork is made at: a fork of
+    /// a planning conversation keeps the plan it had then (upstream
+    /// `fork: "asOf"`, which requires a rewindable history).
+    AsOf,
+    /// The parent's value when the fork is made, whatever entry it is made
+    /// at (upstream `fork: "current"`).
+    Current,
+    /// Nothing is copied: the document starts over in the fork, from its
+    /// first write there (upstream `fork: "initial"`).
+    Initial,
+}
+
 /// A named typed document. Values are JSON on disk and keys are strings.
 pub struct Document<T> {
     pub name: &'static str,
     pub version: u32,
     pub history: noel_core::DocumentHistory,
+    pub fork: DocFork,
     _marker: PhantomData<fn() -> T>,
+}
+
+impl<T> Document<T> {
+    /// The document with its fork rule. `as_of` needs a rewindable history
+    /// (there is no past to take the value from otherwise), so it sets one.
+    pub const fn forked_as_of(mut self) -> Self {
+        self.history = noel_core::DocumentHistory::Rewindable;
+        self.fork = DocFork::AsOf;
+        self
+    }
+
+    /// The document that starts over in a fork.
+    pub const fn forked_initial(mut self) -> Self {
+        self.fork = DocFork::Initial;
+        self
+    }
 }
 
 impl<T> Copy for Document<T> {}
@@ -26,6 +58,7 @@ pub const fn define_doc<T>(name: &'static str, version: u32) -> Document<T> {
         name,
         version,
         history: noel_core::DocumentHistory::Latest,
+        fork: DocFork::Current,
         _marker: PhantomData,
     }
 }
@@ -38,6 +71,7 @@ pub const fn define_rewindable_doc<T>(name: &'static str, version: u32) -> Docum
         name,
         version,
         history: noel_core::DocumentHistory::Rewindable,
+        fork: DocFork::Current,
         _marker: PhantomData,
     }
 }

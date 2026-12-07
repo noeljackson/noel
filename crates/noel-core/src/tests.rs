@@ -5588,3 +5588,38 @@ async fn a_rewindable_document_reads_as_of_the_rewind_and_a_latest_one_as_of_the
     );
     let _ = std::fs::remove_dir_all(base);
 }
+
+/// A session started from another's state (a fork, an import) keeps its
+/// documents: the full-state write records them, so the new session's
+/// documents are the source's. Before this, a fork kept none.
+#[test]
+fn a_fork_keeps_the_sources_documents() {
+    let base = std::env::temp_dir().join(format!("noel-fork-docs-{}", new_session_id()));
+    let (store, _state) =
+        SessionStore::create(&base, PathBuf::from("/repo")).expect("create session");
+    store
+        .record_documents(vec![DurableDocumentWrite {
+            document: "app.plan".to_owned(),
+            key: "steps".to_owned(),
+            value: Some(serde_json::json!(["read PORT"])),
+        }])
+        .expect("record documents");
+
+    let path = store.path().to_path_buf();
+    let (_store, loaded) = SessionStore::open(path).expect("open");
+    assert_eq!(
+        loaded.documents["app.plan"]["steps"],
+        serde_json::json!(["read PORT"]),
+        "the documents are read back from the journal"
+    );
+
+    let (fork, _fork_state) = SessionStore::fork(&base, &loaded, false).expect("fork");
+    let fork_path = fork.path().to_path_buf();
+    let (_fork_reopened, reopened) = SessionStore::open(fork_path).expect("open the fork");
+    assert_eq!(
+        reopened.documents["app.plan"]["steps"],
+        serde_json::json!(["read PORT"]),
+        "a fork's documents survive its own reopen"
+    );
+    let _ = std::fs::remove_dir_all(base);
+}

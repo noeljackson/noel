@@ -409,6 +409,11 @@ impl RegistryHost {
     /// or undo, read from the journal (`DocumentTimeline`) so a live harness
     /// and a reopened one agree. A harness on memory with no journal has no
     /// rewind to be as of, so its current state is the only state.
+    /// Where this host's journal is, to read the history from it.
+    pub(crate) fn journal_path(&self) -> Option<std::path::PathBuf> {
+        Some(self.storage.path().to_path_buf())
+    }
+
     pub(crate) fn read_document(
         &self,
         document: &str,

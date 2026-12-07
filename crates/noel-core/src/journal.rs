@@ -357,35 +357,88 @@ impl DocumentTimeline {
 /// entry, in journal order, and survive a compaction checkpoint, which keeps
 /// every such record. A `Documents` record makes no entry, so a write made
 /// before the record that makes entry N is part of the documents as of N.
-pub(crate) fn document_timeline(
+/// Replays the journal's records in order and tells `at` about each one
+/// after it is applied, with the id of the entry it made when it made one
+/// (`None` otherwise). Entry ids are the history's (`history.rs`): they
+/// count the records that make an entry, in journal order. `at` returns
+/// `false` to stop: nothing after that record is replayed.
+fn replay(
     path: &Path,
     content: &[u8],
-) -> Result<DocumentTimeline, SessionError> {
+    mut at: impl FnMut(&SessionState, &SessionRecord, Option<u64>) -> bool,
+) -> Result<(), SessionError> {
     let records = std::str::from_utf8(content).map_err(|error| SessionError::Read {
         path: path.to_path_buf(),
         source: std::io::Error::new(std::io::ErrorKind::InvalidData, error),
     })?;
     let mut state: Option<SessionState> = None;
-    let mut timeline = DocumentTimeline::default();
+    let mut entries: u64 = 0;
     for line in records.lines() {
         if line.trim().is_empty() {
             continue;
         }
         let Ok(record) = serde_json::from_str::<SessionRecord>(line) else {
-            // What the session does not read (a torn tail) is no timeline.
+            // What the session does not read (a torn tail) is not replayed.
             continue;
         };
         let makes_entry = history_record(&record).is_some();
         apply_session_record(&mut state, record.clone());
-        if makes_entry {
-            timeline.entries += 1;
-            if matches!(record, SessionRecord::MessagesSnapshot { .. }) {
-                timeline.rewound_at_entry = Some(timeline.entries);
-                // The documents as of this rewind are the state now; the
-                // writes after it are not part of them.
-                timeline.as_of_rewind = state.as_ref().map(|state| state.documents.clone());
-            }
+        let entry = makes_entry.then(|| {
+            entries += 1;
+            entries
+        });
+        if let Some(state) = &state
+            && !at(state, &record, entry)
+        {
+            break;
         }
     }
+    Ok(())
+}
+
+pub(crate) fn document_timeline(
+    path: &Path,
+    content: &[u8],
+) -> Result<DocumentTimeline, SessionError> {
+    let mut timeline = DocumentTimeline::default();
+    replay(path, content, |state, record, entry| {
+        if let Some(id) = entry {
+            timeline.entries = id;
+            if matches!(record, SessionRecord::MessagesSnapshot { .. }) {
+                timeline.rewound_at_entry = Some(id);
+                // The documents as of this rewind are the state now; the
+                // writes after it are not part of them.
+                timeline.as_of_rewind = Some(state.documents.clone());
+            }
+        }
+        true
+    })?;
     Ok(timeline)
+}
+
+/// The session as it stood when the record that made entry `entry` was
+/// applied: every record up to and including that one, and none after it.
+/// An entry the journal does not reach is its end. A journal with no entry
+/// at all is `None` (it has no session yet).
+pub(crate) fn state_as_of(
+    path: &Path,
+    content: &[u8],
+    entry: u64,
+) -> Result<Option<SessionState>, SessionError> {
+    let mut stopped: Option<SessionState> = None;
+    replay(path, content, |state, _record, made| {
+        if made == Some(entry) {
+            stopped = Some(state.clone());
+            return false;
+        }
+        true
+    })?;
+    if stopped.is_none() {
+        // The entry is past the journal's end: the end is the state.
+        replay(path, content, |state, _record, _made| {
+            stopped = Some(state.clone());
+            true
+        })?;
+    }
+    Ok(stopped)
 }

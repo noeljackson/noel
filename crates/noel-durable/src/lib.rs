@@ -30,7 +30,7 @@ mod tools;
 
 pub use clock::Clock;
 pub use commits::{CommitPublication, CommitSubscription};
-pub use documents::{define_doc, define_rewindable_doc, Document, DocumentBatch};
+pub use documents::{define_doc, define_rewindable_doc, DocFork, Document, DocumentBatch};
 pub use events::{Outcome, OwnedEvent};
 pub use hooks::{HookPoint, HookRegistry, HookTask, RunSummary};
 pub use inspection::{
@@ -472,6 +472,14 @@ impl Conversation<'_> {
     /// The queue as it is now: steering, then follow-ups.
     pub async fn queue(&mut self) -> Vec<QueuedItem> {
         self.harness.driver.queue().await
+    }
+
+    /// The conversation's history with its entry ids, oldest first: every
+    /// entry the journal ever made, in order, numbered from 1, as a client's
+    /// view numbers them. A fork at an entry names one of these
+    /// (`MultiHarness::fork_at`).
+    pub async fn history(&self) -> Vec<noel_core::history::Entry> {
+        self.harness.driver.history().await
     }
 
     pub async fn read_document<T: serde::de::DeserializeOwned>(
