@@ -245,10 +245,19 @@ What those four primitives are, and what noel-durable has:
      so a live session and a reopened one agree; nothing is counted beside
      the journal that could drift from it.
    - A fork **as of** an entry is the same replay up to that entry, into the
-     new conversation. **Not in this slice:** noel forks at the saved end
-     only today (recorded in `multi.rs`), and fork-at-an-entry is what
-     `asOf` needs; the replay gives it without a new storage format, and it
-     is the next slice of this primitive.
+     new conversation. **Ported** (`MultiHarness::fork_at`,
+     `SessionStore::state_as_of`): the fork's transcript holds the entries
+     through the one it is made at, and each document follows its fork rule
+     (`DocFork::{AsOf, Current, Initial}` on the `Document`, by name): the
+     value at that entry, the value at the end, or nothing. A document's
+     state "at an entry" is the state of the commit containing it (spec 3.7):
+     a write after the answer's record is not at the answer, which is why a
+     plan is written within its turn, by the tool that submits it. A fork at
+     the end is the degenerate case. `Conversation::history()` gives the
+     entries with their ids, which a fork names. Fixing this showed that a
+     fork kept no document at all: the full-state write a fork starts from
+     recorded none. It records them now, and a test forks, reopens and reads
+     one back.
    - `latest` and `current`/`initial` are the degenerate cases of the same
      replay (the end, the end, nothing).
    - `checkpointWhen` and `migrate` are not in this slice: noel stores whole
@@ -265,8 +274,9 @@ What those four primitives are, and what noel-durable has:
    `toolsRemoved`). This is the primitive the mode *is*; noel's tools are
    fixed at `Harness::open`. **To port, and the largest of the four.**
 
-Slice 10, then, in that order: `control` on `ToolResult` (small, and useful
-alone); document scope, history and fork semantics; `section`; and
+Slice 10, in that order: `control` on `ToolResult` (done); document history
+and fork semantics (done; a `scope` beyond the conversation is not in the
+SDK, which has sessions and conversations only); `section`; and
 `configure`, with example 26 as its golden. The todo list a harness shows its
 user is this same document with a status per step, read by a client; it
 belongs to whichever host renders it, not to the SDK, once these four exist.

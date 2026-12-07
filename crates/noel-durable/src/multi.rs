@@ -22,7 +22,7 @@ use noel_core::storage::{JsonlFile, Storage};
 use tokio::sync::Mutex as AsyncMutex;
 
 use crate::driver::Handle;
-use crate::{Harness, HarnessError, HarnessOptions};
+use crate::{DocFork, Harness, HarnessError, HarnessOptions};
 
 /// What a harness of many conversations is opened with: slice 1's options
 /// plus where conversations live.
@@ -156,14 +156,70 @@ impl MultiHarness {
 
     /// Forks `source` at its end (its saved session): a new conversation
     /// whose journal starts as a copy of the source's state, the way
-    /// noel's sessions fork (`SessionStore::fork`).
-    ///
-    /// Upstream's fork is at an entry; noel's sessions fork at their saved
-    /// state (the rewind surface chooses a point first). The plan records
-    /// the difference: forks are at saved state, not at arbitrary entries.
+    /// noel's sessions fork (`SessionStore::fork`). Every document is
+    /// copied as it stands at the end.
     pub async fn fork(&self, source: &str) -> Result<Harness, HarnessError> {
-        // Read the source's saved state and write it as a new session.
-        let (_, state) = noel_core::SessionStore::open_storage(self.storage(source)?)?;
+        self.fork_at(source, None, &[]).await
+    }
+
+    /// Forks `source` at entry `entry` of its history (upstream's
+    /// `fork(at)`), or at its end when `entry` is `None`: the fork's
+    /// transcript holds the entries through it and no later one, and each
+    /// document in `documents` follows its fork rule, by its name:
+    ///
+    /// - [`DocFork::AsOf`]: the value the source had at that entry. A fork
+    ///   of a planning conversation keeps the plan it had then.
+    /// - [`DocFork::Current`]: the source's value at its end, whatever entry
+    ///   the fork is made at.
+    /// - [`DocFork::Initial`]: nothing; the document starts over in the fork.
+    ///
+    /// A document not named keeps its value at the end, as [`Self::fork`]
+    /// does. [`DocFork::AsOf`] is read from the journal, as a rewindable
+    /// document is after an undo (`DocumentHistory`).
+    pub async fn fork_at(
+        &self,
+        source: &str,
+        entry: Option<u64>,
+        documents: &[(&str, DocFork)],
+    ) -> Result<Harness, HarnessError> {
+        let storage = self.storage(source)?;
+        // The source's end, and its state at the entry when there is one.
+        let (end_store, mut state) = noel_core::SessionStore::open_storage(storage)?;
+        let as_of = match entry {
+            Some(entry) => end_store.state_as_of(entry)?,
+            // At the end, a document's value at "the entry" is its end value.
+            None => Some(state.clone()),
+        };
+        if let Some(as_of) = as_of {
+            {
+                for (name, fork) in documents {
+                    let at_entry = as_of.documents.get(*name).cloned();
+                    match fork {
+                        DocFork::AsOf => match at_entry {
+                            Some(document) => {
+                                state.documents.insert((*name).to_owned(), document);
+                            }
+                            None => {
+                                state.documents.remove(*name);
+                            }
+                        },
+                        DocFork::Initial => {
+                            state.documents.remove(*name);
+                        }
+                        DocFork::Current => {}
+                    }
+                }
+            }
+            if entry.is_some() {
+                // The transcript through the entry: messages, tool history
+                // and compactions as they stood, and no run of the source.
+                state.messages = as_of.messages;
+                state.tool_history = as_of.tool_history;
+                state.compactions = as_of.compactions;
+                state.todos = as_of.todos;
+                state.edited_files = as_of.edited_files;
+            }
+        }
         let id = noel_core::new_session_id();
         let forked = self.storage(&id)?;
         noel_core::SessionStore::fork_into_storage(forked, &state, id.clone())?;

@@ -2119,6 +2119,13 @@ impl SessionStore {
         journal::document_timeline(self.storage.path(), &self.storage.read()?)
     }
 
+    /// The session as it stood when entry `entry` of the history was made
+    /// (`journal::state_as_of`): every record up to and including the one
+    /// that made the entry. A fork at an entry starts from this.
+    pub fn state_as_of(&self, entry: u64) -> Result<Option<SessionState>, SessionError> {
+        journal::state_as_of(self.storage.path(), &self.storage.read()?, entry)
+    }
+
     /// Starts a new session in an empty storage.
     pub fn create_in_storage(
         storage: storage::Storage,
@@ -2672,6 +2679,24 @@ impl SessionStore {
                 usage: state.usage.clone(),
             },
         ]);
+        // The documents as they stand: a fork's are its own from here (its
+        // copies become independent instances), and an import's are the
+        // ones it came with. Without this record a fork kept none.
+        if !state.documents.is_empty() {
+            records.push(SessionRecord::Documents {
+                writes: state
+                    .documents
+                    .iter()
+                    .flat_map(|(document, keys)| {
+                        keys.iter().map(move |(key, value)| DurableDocumentWrite {
+                            document: document.clone(),
+                            key: key.clone(),
+                            value: Some(value.clone()),
+                        })
+                    })
+                    .collect(),
+            });
+        }
         // Fork and import start new sessions, which have no runs yet.
         records.extend(
             state
