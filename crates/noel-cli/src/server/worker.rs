@@ -1182,14 +1182,19 @@ impl PluginToolHost for ServerPluginTools {
         let plugins = self.0.clone();
         let args = json!({"plugin": plugin, "name": tool, "args": args.to_string()});
         Box::pin(async move {
+            // The Chord v2 tool-result contract has no `control`, so a
+            // plugin out of process cannot ask to end the run: every result
+            // asks nothing. An in-process tool (`noel-durable`) can.
             match plugins.call("callTool", args).await {
                 Ok(result) => PluginToolOutput {
                     output: result["output"].as_str().unwrap_or_default().to_owned(),
                     is_error: result["isError"] == json!(true),
+                    control: Default::default(),
                 },
                 Err(error) => PluginToolOutput {
                     output: error.to_string(),
                     is_error: true,
+                    control: Default::default(),
                 },
             }
         })

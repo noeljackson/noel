@@ -49,6 +49,7 @@ async fn undo_persists_context_and_keeps_other_files_audit_queue_usage_and_ident
         name: "write".into(),
         result: "ok".into(),
         is_error: false,
+        control: Default::default(),
     });
     let mut runtime = Runtime::with_store(session, ReloadableSystems::default(), store.clone());
     for message in [
@@ -217,6 +218,7 @@ fn reload_preserves_session_context() {
         name: "read".to_string(),
         result: "ok".to_string(),
         is_error: false,
+        control: Default::default(),
     });
     session.queue.push(crate::QueuedEntry::follow_up("next"));
     session.active_model = Some(model.clone());
@@ -442,6 +444,7 @@ fn session_exports_jsonl_and_html_and_imports_jsonl() {
         name: "read".to_string(),
         result: "content".to_string(),
         is_error: false,
+        control: Default::default(),
     });
     state.compactions.push(CompactionRecord {
         kind: CompactionKind::Manual,
@@ -2784,6 +2787,7 @@ async fn continuation_reruns_replay_safe_calls_and_reports_the_rest_as_interrupt
             name: "write".into(),
             result: "saved write result".into(),
             is_error: false,
+            control: Default::default(),
         })
         .unwrap();
     runtime
@@ -3331,6 +3335,7 @@ async fn plugin_tools_run_through_their_host_and_survive_a_reload() {
                 plugins::PluginToolOutput {
                     output,
                     is_error: false,
+                    control: Default::default(),
                 }
             })
         }
@@ -4604,6 +4609,7 @@ pub(crate) fn trace(events: &[TurnEvent]) -> Vec<String> {
             }
             TurnEvent::CompactionFailed(_) => "compaction failed".to_string(),
             TurnEvent::RoundFinished => "round finished".to_string(),
+            TurnEvent::RunTerminated => "run terminated".to_string(),
         })
         .collect()
 }
@@ -5215,4 +5221,188 @@ fn a_claude_code_transcript_imports_as_its_active_conversation() {
     );
 
     let _ = fs::remove_dir_all(base);
+}
+
+/// A plugin host whose tool ends the run when asked to, by call id.
+struct Terminating(Vec<String>);
+
+impl plugins::PluginToolHost for Terminating {
+    fn call(
+        &self,
+        _plugin: &str,
+        tool: &str,
+        call_id: &str,
+        _args: Value,
+    ) -> std::pin::Pin<Box<dyn Future<Output = plugins::PluginToolOutput> + Send>> {
+        let terminate = self.0.iter().any(|id| id == call_id);
+        let tool = tool.to_owned();
+        Box::pin(async move {
+            plugins::PluginToolOutput {
+                output: format!("{tool} ran"),
+                is_error: false,
+                control: ToolControl { terminate },
+            }
+        })
+    }
+}
+
+fn runtime_with_terminating_tool(terminate: Vec<&str>) -> (Runtime, PathBuf) {
+    let cwd = std::env::temp_dir().join(format!("noel-terminate-{}", new_session_id()));
+    fs::create_dir_all(&cwd).unwrap();
+    let mut runtime = Runtime::new(
+        SessionState::new("terminate", cwd.clone()),
+        ReloadableSystems::default(),
+    );
+    runtime.set_plugin_tools(
+        Arc::new(Terminating(
+            terminate.iter().map(|id| (*id).to_owned()).collect(),
+        )),
+        vec![plugins::PluginTool {
+            plugin: "sample".into(),
+            name: "plan".into(),
+            description: "Asks.".into(),
+            parameters: serde_json::json!({"type": "object"}),
+            replay_safe: false,
+        }],
+    );
+    (runtime, cwd)
+}
+
+/// Upstream: a result that sets `terminate` ends the run once every result
+/// of the round does, without another model request; the assistant text so
+/// far is the answer, and the run is completed, not failed.
+#[tokio::test]
+async fn a_tool_that_asks_to_terminate_ends_the_run_as_completed() {
+    let (mut runtime, cwd) = runtime_with_terminating_tool(vec!["plan-1"]);
+    let provider = Script::new([reply(vec![
+        StreamEvent::Text("Here is the plan.".into()),
+        tool_call("plan-1", "plan", json!({})),
+    ])]);
+    let mut events = Vec::new();
+    let answer = run_user_turn_streaming_events_with_media(
+        &mut runtime,
+        &provider,
+        "make a plan".into(),
+        Vec::new(),
+        &RunControl::default(),
+        |event| events.push(event.clone()),
+    )
+    .await
+    .expect("the run ends, not errors");
+    assert_eq!(
+        answer, "Here is the plan.",
+        "the assistant text so far is the answer"
+    );
+    assert_eq!(
+        trace(&events),
+        [
+            "round started",
+            r#"user "make a plan""#,
+            r#"text "Here is the plan.""#,
+            "call plan-1 plan",
+            r#"assistant "Here is the plan." -> plan-1"#,
+            r#"tool plan-1 plan {}"#,
+            r#"output plan-1 "plan ran""#,
+            "finished plan",
+            "round finished",
+            "run terminated",
+        ]
+    );
+    // Stored on the result: the run that resumes after a crash here ends
+    // the same way.
+    assert!(runtime.session().tool_history[0].control.terminate);
+    let _ = fs::remove_dir_all(cwd);
+}
+
+/// Upstream: one result of the round that does not ask keeps the turn going.
+#[tokio::test]
+async fn one_result_that_does_not_ask_keeps_the_turn_going() {
+    let (mut runtime, cwd) = runtime_with_terminating_tool(vec!["plan-1"]);
+    let provider = Script::new([
+        reply(vec![
+            tool_call("plan-1", "plan", json!({})),
+            tool_call("plan-2", "plan", json!({})),
+        ]),
+        reply(vec![StreamEvent::Text("done".into())]),
+    ]);
+    let mut events = Vec::new();
+    let answer = run_user_turn_streaming_events_with_media(
+        &mut runtime,
+        &provider,
+        "make a plan".into(),
+        Vec::new(),
+        &RunControl::default(),
+        |event| events.push(event.clone()),
+    )
+    .await
+    .expect("the turn completes");
+    assert_eq!(answer, "done", "the model was asked again");
+    assert!(events
+        .iter()
+        .all(|event| !matches!(event, TurnEvent::RunTerminated)));
+    assert!(runtime.session().tool_history[0].control.terminate);
+    assert!(!runtime.session().tool_history[1].control.terminate);
+    let _ = fs::remove_dir_all(cwd);
+}
+
+/// Upstream: a terminate round at the turn limit: terminate wins. The run
+/// is completed, not `RoundLimitReached`.
+#[tokio::test]
+async fn a_terminate_round_at_the_turn_limit_ends_the_run_completed() {
+    let cwd = std::env::temp_dir().join(format!("noel-terminate-limit-{}", new_session_id()));
+    fs::create_dir_all(&cwd).unwrap();
+    let mut runtime = Runtime::new(
+        SessionState::new("terminate-limit", cwd.clone()),
+        ReloadableSystems {
+            max_tool_rounds: 1,
+            ..Default::default()
+        },
+    );
+    runtime.set_plugin_tools(
+        Arc::new(Terminating(vec!["plan-1".into()])),
+        vec![plugins::PluginTool {
+            plugin: "sample".into(),
+            name: "plan".into(),
+            description: "Asks.".into(),
+            parameters: serde_json::json!({"type": "object"}),
+            replay_safe: false,
+        }],
+    );
+    let provider = Script::new([reply(vec![tool_call("plan-1", "plan", json!({}))])]);
+    let mut events = Vec::new();
+    let answer = run_user_turn_streaming_events_with_media(
+        &mut runtime,
+        &provider,
+        "make a plan".into(),
+        Vec::new(),
+        &RunControl::default(),
+        |event| events.push(event.clone()),
+    )
+    .await;
+    assert_eq!(answer.expect("terminate wins over the turn limit"), "");
+    assert!(matches!(events.last(), Some(TurnEvent::RunTerminated)));
+    let _ = fs::remove_dir_all(cwd);
+}
+
+/// A result stored before `control` existed asks nothing: the field is
+/// absent from the record and reads as the default.
+#[test]
+fn a_stored_result_without_control_asks_nothing() {
+    let event: ToolEvent =
+        serde_json::from_str(r#"{"id":"call-1","name":"read","result":"ok","is_error":false}"#)
+            .expect("an old record parses");
+    assert_eq!(event.control, ToolControl::default());
+    // And a result that asks nothing is stored without the field, so the
+    // journal's shape is unchanged for every tool that cannot ask.
+    assert_eq!(
+        serde_json::to_value(ToolEvent {
+            id: "call-1".into(),
+            name: "read".into(),
+            result: "ok".into(),
+            is_error: false,
+            control: ToolControl::default(),
+        })
+        .expect("serialises"),
+        serde_json::json!({"id":"call-1","name":"read","result":"ok","is_error":false})
+    );
 }

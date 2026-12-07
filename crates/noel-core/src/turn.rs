@@ -64,6 +64,7 @@ pub async fn run_saved_prompt_streaming_events(
             name: command.name.clone(),
             result: result.output.clone(),
             is_error: result.is_error,
+            control: ToolControl::default(),
         })?;
         runtime.push_message(ConversationMessage {
             thinking: String::new(),
@@ -406,11 +407,37 @@ pub(crate) async fn run_model_turn(
             }
         }
         on_event(&TurnEvent::RoundFinished);
+        // Every result of the round asked to end the run (upstream's
+        // `control.terminate`): the run is over, as a reply without tool
+        // calls would end it, and the assistant text so far is its answer.
+        // The turn limit does not get a say, and a queued input starts the
+        // next run. One result that did not ask keeps the turn going.
+        if round_asks_to_terminate(runtime, &tool_calls) {
+            on_event(&TurnEvent::RunTerminated);
+            return Ok(final_text);
+        }
     }
 
     Err(AgentError::RoundLimitReached {
         max_rounds: max_tool_rounds,
     })
+}
+
+/// Whether every result of the round's tool calls asked to end the run.
+/// Read from the stored results, so a run resumed after a crash between a
+/// tool's asking and the run's ending ends the same way. A call without a
+/// stored result did not ask.
+fn round_asks_to_terminate(runtime: &Runtime, tool_calls: &[ChatToolCall]) -> bool {
+    !tool_calls.is_empty()
+        && tool_calls.iter().all(|call| {
+            runtime
+                .session
+                .tool_history
+                .iter()
+                .rev()
+                .find(|event| event.id == call.id)
+                .is_some_and(|event| event.control.terminate)
+        })
 }
 
 /// What a turn has done so far to recover the reply it is asking for, as

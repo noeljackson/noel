@@ -1255,7 +1255,7 @@ impl Recorder {
             }
             TurnEvent::CompactionFinished(record) => self.end_compaction(Ok(record), sink),
             TurnEvent::CompactionFailed(error) => self.end_compaction(Err(error), sink),
-            TurnEvent::RoundFinished => self.end_round(sink),
+            TurnEvent::RoundFinished | TurnEvent::RunTerminated => self.end_round(sink),
             TurnEvent::ToolFinished { .. } | TurnEvent::TodosUpdated(_) => {}
         }
     }

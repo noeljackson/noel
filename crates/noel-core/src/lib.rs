@@ -145,6 +145,18 @@ pub enum MessageRole {
     System,
 }
 
+/// What a tool's result asks of the run after it (upstream `ToolControl`).
+/// A round ends the run without another model request when every result of
+/// the round sets `terminate`; one result that does not ask is a no-op for
+/// the round. Kept on the result, so a run resumed after a crash between the
+/// tool's asking and the run's ending makes the request it was asked not to
+/// make.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct ToolControl {
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub terminate: bool,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ToolEvent {
     pub id: String,
@@ -152,6 +164,16 @@ pub struct ToolEvent {
     pub result: String,
     #[serde(default)]
     pub is_error: bool,
+    /// What the result asks of the run after it. Absent on a result written
+    /// before this field, which asks nothing.
+    #[serde(default, skip_serializing_if = "ToolControl::is_default")]
+    pub control: ToolControl,
+}
+
+impl ToolControl {
+    fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -3198,7 +3220,8 @@ impl Runtime {
         Ok(())
     }
 
-    /// Saves `output` as the result of the model's tool call `call`.
+    /// Saves `output` as the result of the model's tool call `call`, which
+    /// asks nothing of the run after it.
     fn push_tool_result(
         &mut self,
         call: &ChatToolCall,
@@ -3206,11 +3229,25 @@ impl Runtime {
         media: Vec<MediaInput>,
         is_error: bool,
     ) -> Result<(), SessionError> {
+        self.push_tool_result_with_control(call, output, media, is_error, ToolControl::default())
+    }
+
+    /// Saves `output` as the result of the model's tool call `call`, with
+    /// what the result asks of the run after it (`ToolControl`).
+    fn push_tool_result_with_control(
+        &mut self,
+        call: &ChatToolCall,
+        output: String,
+        media: Vec<MediaInput>,
+        is_error: bool,
+        control: ToolControl,
+    ) -> Result<(), SessionError> {
         self.push_tool_event(ToolEvent {
             id: call.id.clone(),
             name: call.name.clone(),
             result: output.clone(),
             is_error,
+            control,
         })?;
         self.push_message(ConversationMessage {
             thinking: String::new(),
@@ -4059,6 +4096,10 @@ pub enum TurnEvent {
     CompactionFailed(String),
     /// The round's reply and its tool calls' results are saved.
     RoundFinished,
+    /// Every result of the round asked to end the run (`ToolControl`), so
+    /// the run ends here, completed, without another model request; the
+    /// assistant text so far is its answer.
+    RunTerminated,
     /// A user hook's non-blocking notice (spec §9.5): shown, changing
     /// nothing.
     Notice(String),

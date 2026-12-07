@@ -648,7 +648,7 @@ impl View {
                 }
                 true
             }
-            TurnEvent::RoundFinished => {
+            TurnEvent::RoundFinished | TurnEvent::RunTerminated => {
                 if !self.live.tools.is_empty()
                     && let Some(run) = &mut self.live.run
                 {

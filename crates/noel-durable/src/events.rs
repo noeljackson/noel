@@ -316,7 +316,9 @@ fn turn_event(event: &TurnEvent) -> OwnedEvent {
             OwnedEvent::Compaction { ended: true }
         }
         TurnEvent::CompactionFailed(_) => OwnedEvent::Compaction { ended: true },
-        TurnEvent::RoundFinished => OwnedEvent::RoundFinished,
+        // A run every result of whose round asked to end: the round ended,
+        // and the run settles as completed right after it.
+        TurnEvent::RoundFinished | TurnEvent::RunTerminated => OwnedEvent::RoundFinished,
         TurnEvent::Notice(_) => OwnedEvent::RoundFinished,
     }
 }

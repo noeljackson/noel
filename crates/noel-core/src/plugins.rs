@@ -9,11 +9,14 @@ use std::pin::Pin;
 
 use serde_json::Value;
 
-/// What a plugin tool's call gave.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// What a plugin tool's call gave, and what it asks of the run after it.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct PluginToolOutput {
     pub output: String,
     pub is_error: bool,
+    /// A result that sets `terminate` ends the run once every result of its
+    /// round does (upstream's `ToolControl`); the default asks nothing.
+    pub control: crate::ToolControl,
 }
 
 /// Runs plugin tools for a runtime.

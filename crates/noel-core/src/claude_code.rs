@@ -161,6 +161,7 @@ pub(crate) fn read_claude_code_transcript(
                 name: call.name.clone(),
                 result: result.content.clone(),
                 is_error: result.is_error,
+                control: Default::default(),
             });
             messages.push(ConversationMessage {
                 role: MessageRole::Tool,
