@@ -1,3 +1,4 @@
+import { readFile } from "node:fs/promises";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -13,6 +14,11 @@ import { builtinModelRuntime, fixtureSource } from "./model-runtime.ts";
  * pi compiles this file in as its own built-in catalog
  * (`crates/pi-ai/src/catalog.rs`), so regenerating it updates the models pi
  * knows. One model per line keeps a regenerated catalog reviewable.
+ *
+ * The catalog is built from recorded sources (model-catalog-sources/, replayed
+ * by the image; scripts/ts-parity/model-catalog-sources.mjs), and `source`
+ * carries their recording's date, so a diff here means the reference commit
+ * or that recording moved, never the network at build time.
  */
 async function main() {
 	const outputDir = process.argv[2];
@@ -27,7 +33,13 @@ async function main() {
 	}));
 	const defaultModels = Object.entries(defaultModelPerProvider).map(([provider, id]) => ({ provider, id }));
 
-	const lines = ["{", `  "source": ${JSON.stringify(fixtureSource(fileURLToPath(import.meta.url)))},`];
+	const source = fixtureSource(fileURLToPath(import.meta.url));
+	const sourcesDir = process.env.MODEL_CATALOG_SOURCES;
+	if (!sourcesDir) throw new Error("MODEL_CATALOG_SOURCES names the recorded sources directory");
+	const snapshot = JSON.parse(await readFile(join(sourcesDir, "snapshot.json"), "utf8")) as { recordedAt: string };
+	source.catalogSources = { recordedAt: snapshot.recordedAt, manifest: "model-catalog-sources/snapshot.json" };
+
+	const lines = ["{", `  "source": ${JSON.stringify(source)},`];
 	lines.push('  "defaultModels": [');
 	lines.push(defaultModels.map((entry) => `    ${JSON.stringify(entry)}`).join(",\n"));
 	lines.push("  ],");

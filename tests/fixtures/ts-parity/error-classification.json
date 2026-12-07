@@ -18,6 +18,7 @@
       "admission ceiling",
       "rate.?limit",
       "too many requests",
+      "^throttling error:",
       "rate increased too quickly",
       "(?<![a-z0-9])(?:429|500|502|503|504|520|524|525)(?![a-z0-9])",
       "service.?(?:is.?)?(?:temporarily.?)?unavailable",
@@ -31,6 +32,7 @@
       "upstream_stream_read_error",
       "stream was interrupted",
       "http/?2 stream failed",
+      "upstream.?sse.?stream.?failed",
       "network.?error",
       "connection.?error",
       "connection.?refused",
@@ -60,6 +62,7 @@
       "http2 request did not get a response",
       "provider finish_reason: error",
       "provider stopped with: error",
+      "provider stopped with: malformed_response",
       "returned an empty response",
       "stopped before completing the response",
       "stream disconnected before completion",
@@ -93,6 +96,7 @@
       "prompt (?:is )?too long",
       "prompt exceeds max length",
       "(?<![a-z0-9_])request_too_large(?![a-z0-9_])",
+      "decoded body exceeds \\d+ bytes",
       "input is too long for requested model",
       "exceeds the context window",
       "exceeds (?:the )?(?:model'?s )?maximum context length(?: of [\\d,]+ tokens?|\\s*\\([\\d,]+\\))",
@@ -437,7 +441,7 @@
     },
     {
       "message": "Throttling error: Too many tokens, please wait before trying again.",
-      "retryable": false,
+      "retryable": true,
       "overflow": false
     },
     {

@@ -23,7 +23,7 @@ ENV_DAEMONS_SCRIPT := scripts/build-env-daemons.sh
 RUN_ARGS ?=
 DOGFOOD_ARGS ?= --continue --model faux/echo
 
-.PHONY: help build release install install-system run dogfood dogfood-release fmt lint test check check-ci ci e2e e2e-render-inprocess dogfood-long dogfood-real dogfood-real-print test-smoke docker-build docker-e2e parity-check ts-parity-build ts-parity-fixtures chord2-fixtures codemode-fixtures ts-parity-chord ts-parity-env ts-parity-durable ts-parity-pi-env ts-parity-pi-env-ssh ts-parity-update ts-parity-drift ts-parity-agent chord2-interop app app-check ios ios-libs env-interop env-daemon env-daemons noel-static workspace-journey bridge-journey smoke-real smoke-real-openai smoke-real-anthropic smoke-real-gemini smoke-real-mistral smoke-real-openrouter smoke-real-profiles smoke-claude-opus-oauth clean
+.PHONY: help build release install install-system run dogfood dogfood-release fmt lint test check check-ci ci e2e e2e-render-inprocess dogfood-long dogfood-real dogfood-real-print test-smoke docker-build docker-e2e parity-check ts-parity-build ts-parity-fixtures chord2-fixtures codemode-fixtures ts-parity-chord ts-parity-env ts-parity-durable ts-parity-pi-env ts-parity-pi-env-ssh ts-parity-update ts-parity-drift ts-parity-agent chord2-interop app app-check ios ios-libs env-interop env-daemon env-daemons noel-static workspace-journey bridge-journey smoke-real smoke-real-openai smoke-real-anthropic smoke-real-gemini smoke-real-mistral smoke-real-openrouter smoke-real-profiles smoke-claude-opus-oauth clean model-catalog-snapshot
 
 help:
 	@printf '%s\n' \
@@ -68,6 +68,7 @@ help:
 		'  ios                 Build the iOS app for the simulator (macOS, Xcode, xcodegen)' \
 		'  env-interop         Run upstream pi-env client tests against noel-env serve, and the noel-env client tests against upstream pi-env' \
 		'  ts-parity-update    Refresh fixtures from moving TS reference inside Docker' \
+		'  model-catalog-snapshot  Re-record the model catalog sources on purpose (pricing moves with the recording, not every build)' \
 		'  ts-parity-drift     Check moving TS reference for fixture drift' \
 		'  ts-parity-agent     Check drift and optionally dispatch NOEL_PARITY_AGENT_COMMAND' \
 		'  smoke-claude-opus-oauth  Run manual Claude Opus OAuth smoke' \
@@ -271,6 +272,25 @@ ts-parity-pi-env-ssh: ts-parity-build
 
 ts-parity-update:
 	$(MAKE) ts-parity-fixtures TS_REFERENCE_REF="$(TS_PARITY_TRACKING_REF)"
+
+# The model catalog's sources (tests/fixtures/ts-parity/model-catalog-sources):
+# the eight listings generate-models fetches, recorded so the catalog is a
+# function of the reference commit and of the recording's date. Re-record on
+# purpose, when the catalog's data should move (a cadence, not every build);
+# the recording's date is what a diff in model-catalog.json then means.
+# Runs in the image, where the sources are reachable, with the preload off.
+MODEL_CATALOG_SOURCES_DIR ?= $(TS_PARITY_FIXTURES_DIR)/model-catalog-sources
+model-catalog-snapshot: ts-parity-build
+	$(DOCKER) run --rm \
+		--user "$(shell id -u):$(shell id -g)" \
+		-v "$(CURDIR)/scripts/ts-parity:/ts-parity:ro" \
+		-v "$(CURDIR)/tests/fixtures/ts-parity:/fixtures" \
+		$(TS_PARITY_IMAGE) \
+		node /ts-parity/model-catalog-sources.mjs record /fixtures/model-catalog-sources
+	$(DOCKER) run --rm \
+		-v "$(CURDIR)/tests/fixtures/ts-parity/model-catalog-sources:/model-catalog-sources:ro" \
+		$(TS_PARITY_IMAGE) \
+		node /ts-parity/model-catalog-sources.mjs check /model-catalog-sources
 
 # Upstream's client and server hosts (in the ts-parity image) against
 # noel-chord's examples, over WebSockets on Unix sockets.

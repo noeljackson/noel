@@ -3,7 +3,7 @@
     "repository": "https://github.com/earendil-works/pi",
     "ref": "main",
     "package": "packages/durable",
-    "envCommit": "da7e26cc8bca83c15f04e83c9b468e79d8a35cfe",
+    "envCommit": "4b9d057f07792725dea0210748e01448a8820300",
     "script": "/ts-parity/local-env-fixture.ts"
   },
   "format": {

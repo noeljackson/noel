@@ -2036,6 +2036,12 @@ pub(crate) fn colorized_diff_line(line: &str, palette: &ThemePalette) -> Line<'s
 
 pub(crate) const MAX_INPUT_ROWS: usize = 10;
 
+/// Blank rows of the editor strip, one above and one below the draft: the
+/// tinted surface reads as its own region without a border, and the prompt
+/// never touches the transcript or the footer. `input_block` carries the
+/// same vertical padding, so these two must agree.
+pub(crate) const INPUT_PADDING_ROWS: usize = 2;
+
 pub(crate) fn input_area_height(app: &TuiApp, frame_area: Rect, slash_match_height: u16) -> u16 {
     let desired = input_desired_height(app, frame_area.width);
     let available = frame_area
@@ -2051,6 +2057,7 @@ pub(crate) fn input_desired_height(app: &TuiApp, width: u16) -> u16 {
         .rows
         .len()
         .min(MAX_INPUT_ROWS)
+        + INPUT_PADDING_ROWS
         + usize::from(app.multiline().is_some())
         + usize::from(!app.input_media.is_empty())) as u16
 }
@@ -2623,11 +2630,12 @@ pub(crate) fn push_tool_lines(lines: &mut Vec<Line<'static>>, text: &str, palett
 
 pub(crate) fn input_block(palette: &ThemePalette) -> Block<'static> {
     // No border, rounded or otherwise: the editor is a tinted strip with
-    // the prompt arrow in it, not a box. Horizontal padding of 2 keeps the
-    // wrapping and cursor math identical to the old bordered layout
-    // (border cell + padding cell per side).
+    // the prompt arrow in it, not a box. Horizontal padding of 2 and one
+    // vertical padding row per side keep the wrapping and cursor math
+    // identical to the old bordered layout (border cell + padding cell per
+    // side): the inner area is the text rows, the strip is the whole block.
     Block::default()
-        .padding(Padding::horizontal(2))
+        .padding(Padding::new(2, 2, 1, 1))
         .style(Style::default().fg(palette.foreground).bg(palette.surface))
 }
 
@@ -2811,6 +2819,8 @@ pub(crate) fn clip_line_width(line: Line<'static>, width: usize) -> Line<'static
 }
 
 pub(crate) fn input_visible_rows(app: &TuiApp, area_height: usize) -> usize {
+    // The caller passes the inner (text) height: the strip's vertical
+    // padding is already excluded by the block.
     if area_height == 0 {
         0
     } else {

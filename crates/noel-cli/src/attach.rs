@@ -93,7 +93,8 @@ pub(crate) async fn run(
             }
         };
 
-    let (restore, mut terminal, mut viewport_height) = crate::open_tui_terminal(owned_screen)?;
+    let (restore, mut terminal, mut viewport_height, terminal_report) =
+        crate::open_tui_terminal(owned_screen)?;
     let mut app = TuiApp {
         owned_screen,
         status: "Ready".to_owned(),
@@ -121,6 +122,12 @@ pub(crate) async fn run(
     if let Err(error) = crate::terminal_theme(&config) {
         app.push(TuiEntryKind::Error, format!("{error}; using system theme"));
     }
+    // The terminal's own colors, asked for when it was taken: they color
+    // the system theme, as upstream's first frame renders grayscale and
+    // colors land once the reply is in. A key read while they were
+    // collected is handled as the first key of the loop.
+    apply_terminal_colors(&mut app, &config, terminal_report.colors);
+    let mut typed_during_query = terminal_report.key;
     let mut session = session.to_owned();
     let mut first = first;
     let mut early = early;
@@ -165,6 +172,9 @@ pub(crate) async fn run(
             );
         }
         remote.first(&mut app, first);
+        // Read while the terminal's colors were collected: the loop's
+        // first key, once.
+        remote.typed_during_query = typed_during_query.take();
         let ended = remote
             .drive(
                 &mut app,
@@ -703,9 +713,31 @@ struct Remote {
     generation: u64,
     /// The diff panel's files' diffs, by path, as the worker read them.
     diff_lines: std::collections::HashMap<String, Vec<String>>,
-    /// The terminal color query started when the TUI opened, whose
-    /// reply regenerates the system theme once.
-    color_query: Option<crate::color_query::ColorQuery>,
+    /// A key read while the terminal's colors were collected, before the
+    /// event loop read keys: handled as the loop's first key.
+    typed_during_query: Option<char>,
+}
+
+/// Record the terminal's reported colors: when the active theme is the
+/// system theme, regenerate its palette from them (upstream's first frame
+/// renders grayscale, then colors land).
+fn apply_terminal_colors(
+    app: &mut TuiApp,
+    config: &LoadedConfig,
+    colors: Option<noel_tui::TerminalColors>,
+) {
+    let Some(colors) = colors else {
+        return;
+    };
+    // The system theme's colors are this terminal's, not the worker's.
+    // The palette lives on the app and only the draw that resolves the
+    // theme to `system` uses it, so an explicit theme switch is never
+    // stomped by a late reply.
+    if config.settings.theme.as_deref().unwrap_or("system") == "system"
+        && let Some((palette, _)) = noel_tui::system_theme_palette(&colors, 1.0)
+    {
+        app.system_palette = Some(palette);
+    }
 }
 
 impl Remote {
@@ -729,7 +761,7 @@ impl Remote {
             waiting: None,
             switch_to: None,
             diff_lines: std::collections::HashMap::new(),
-            color_query: None,
+            typed_during_query: None,
             shell_row: None,
             generation: GENERATIONS.fetch_add(1, Ordering::Relaxed),
             pending: std::collections::BTreeSet::new(),
@@ -925,31 +957,6 @@ impl Remote {
 
     /// The footer and the panels: the queue from `pi.inbox`, the run and
     /// what it does from `pi.live`, the model from `pi.agent`.
-    /// Record the terminal's reported colors: when the active theme is
-    /// the system theme, regenerate its palette from them (upstream's
-    /// first frame renders grayscale, then colors land). Returns whether
-    /// the query is finished, colored or not.
-    fn apply_terminal_colors(
-        &mut self,
-        app: &mut TuiApp,
-        config: &LoadedConfig,
-        colors: Option<noel_tui::TerminalColors>,
-    ) -> bool {
-        let Some(colors) = colors else {
-            return true;
-        };
-        // The system theme's colors are this terminal's, not the
-        // worker's. The palette lives on the app and only the draw that
-        // resolves the theme to `system` uses it, so an explicit theme
-        // switch is never stomped by a late reply.
-        if config.settings.theme.as_deref().unwrap_or("system") == "system"
-            && let Some((palette, _)) = noel_tui::system_theme_palette(&colors, 1.0)
-        {
-            app.system_palette = Some(palette);
-        }
-        true
-    }
-
     fn refresh_chrome(&mut self, app: &mut TuiApp, config: &LoadedConfig) {
         app.show_hardware_cursor = config.settings.show_hardware_cursor.unwrap_or(true);
         // The session's thinking level colors the thinking entries'
@@ -1073,10 +1080,6 @@ impl Remote {
     ) -> Result<Option<String>> {
         let mut tick = tokio::time::interval(Duration::from_millis(STREAM_RENDER_INTERVAL_MS * 2));
         tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-        // The system theme's colors come from the terminal's own theme:
-        // query at open, then regenerate the palette when the reply
-        // lands (or keep the defaults when nothing reports).
-        self.color_query = crate::color_query::ColorQuery::start();
         self.refresh_chrome(app, config);
         crate::redraw_tui(terminal, app, config)?;
         loop {
@@ -1092,10 +1095,18 @@ impl Remote {
                     changed = true;
                 }
                 _ = tick.tick() => {
-                    if let Some(colors) = self.color_query.as_mut().and_then(|query| query.poll())
-                        && self.apply_terminal_colors(app, config, colors)
-                    {
-                        self.color_query = None;
+                    // A key read while the terminal's colors were collected,
+                    // handled now as the key press it was.
+                    if let Some(typed) = self.typed_during_query.take() {
+                        let key = KeyEvent::new(KeyCode::Char(typed), KeyModifiers::empty());
+                        match self.key(key, app, config).await {
+                            Action::None => {}
+                            Action::Quit => return Ok(None),
+                            Action::Clear => {
+                                self.clear(app);
+                                crate::clear_terminal_screen(terminal, app.owned_screen)?;
+                            }
+                        }
                     }
                     while event::poll(Duration::ZERO)? {
                         changed = true;

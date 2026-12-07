@@ -3,8 +3,10 @@ use noel_parity::{
     script_dir,
 };
 use serde_json::Value;
+use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
+use std::path::Path;
 
 const EXPECTED_FIXTURES: &[&str] = &[
     "agent-tool-loop.json",
@@ -587,4 +589,60 @@ fn rpc_protocol_fixture_parses_and_every_run_settles() {
             "{name} starts a run that never settles"
         );
     }
+}
+
+/// The model catalog's recorded sources (`model-catalog-sources/`): every
+/// listing `snapshot.json` names is present, parses, and matches the hash
+/// recorded for it, so a half-applied re-recording cannot ship, and the
+/// catalog built from it in the image is the one the fixture was made from.
+#[test]
+fn model_catalog_sources_recording_is_intact() {
+    let dir = fixture_dir().join("model-catalog-sources");
+    let snapshot: Value = serde_json::from_str(
+        &fs::read_to_string(dir.join("snapshot.json")).expect("read snapshot.json"),
+    )
+    .expect("snapshot.json parses");
+    let recorded_at = snapshot["recordedAt"]
+        .as_str()
+        .expect("snapshot.recordedAt");
+    assert!(!recorded_at.is_empty(), "snapshot.recordedAt is set");
+
+    let sources = snapshot["sources"]
+        .as_array()
+        .expect("snapshot.sources is an array");
+    // models.dev twice, OpenRouter three times, the Vercel AI Gateway, NVIDIA
+    // NIM and Radius: what generate-models fetches.
+    assert_eq!(sources.len(), 8, "eight recorded listings");
+
+    let mut names = BTreeSet::new();
+    for source in sources {
+        let name = source["name"].as_str().expect("source.name");
+        let url = source["url"].as_str().expect("source.url");
+        let file = source["file"].as_str().expect("source.file");
+        assert_eq!(file, format!("{name}.json"), "{name}: file is its name");
+        assert!(url.starts_with("https://"), "{name}: {url}");
+        assert!(names.insert(name.to_owned()), "{name} listed twice");
+
+        let path: &Path = &dir.join(file);
+        let body = fs::read(path).unwrap_or_else(|error| panic!("{file}: {error}"));
+        let digest = Sha256::digest(&body)
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect::<String>();
+        assert_eq!(
+            digest,
+            source["sha256"].as_str().expect("source.sha256"),
+            "{file}: SHA-256"
+        );
+        serde_json::from_slice::<Value>(&body)
+            .unwrap_or_else(|error| panic!("{file} is not JSON: {error}"));
+    }
+
+    // The fixture was built from this recording, not from an older one.
+    let catalog = load_fixture("model-catalog.json");
+    assert_eq!(
+        catalog["source"]["catalogSources"]["recordedAt"].as_str(),
+        Some(recorded_at),
+        "model-catalog.json was built from this recording"
+    );
 }

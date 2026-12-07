@@ -493,8 +493,8 @@
         "max": "max"
       },
       "examples": [
-        "baseten/deepseek-ai/DeepSeek-V4-Flash-0731",
-        "baseten/deepseek-ai/DeepSeek-V4-Pro-0813"
+        "baseten/deepseek-ai/DeepSeek-V4-Pro-0813",
+        "baseten/moonshotai/Kimi-K3"
       ],
       "supported": [
         "off",
@@ -506,37 +506,6 @@
         "off": "off",
         "minimal": "low",
         "low": "low",
-        "medium": "high",
-        "high": "high",
-        "xhigh": "max",
-        "max": "max",
-        "invalid": "off"
-      }
-    },
-    {
-      "reasoning": true,
-      "thinkingLevelMap": {
-        "off": "none",
-        "minimal": null,
-        "low": null,
-        "medium": null,
-        "high": "high",
-        "xhigh": null,
-        "max": "max"
-      },
-      "examples": [
-        "baseten/deepseek-ai/DeepSeek-V4.1-Flash",
-        "baseten/deepseek-ai/DeepSeek-V4.1-Flash-Fast"
-      ],
-      "supported": [
-        "off",
-        "high",
-        "max"
-      ],
-      "clamp": {
-        "off": "off",
-        "minimal": "high",
-        "low": "high",
         "medium": "high",
         "high": "high",
         "xhigh": "max",
@@ -646,36 +615,6 @@
       "reasoning": true,
       "thinkingLevelMap": {
         "off": "none",
-        "minimal": null,
-        "low": null,
-        "medium": null,
-        "high": "high",
-        "xhigh": null,
-        "max": null
-      },
-      "examples": [
-        "baseten/nvidia/NVIDIA-Nemotron-3-Ultra-550B-A55B",
-        "fireworks/accounts/fireworks/models/hy4-flash"
-      ],
-      "supported": [
-        "off",
-        "high"
-      ],
-      "clamp": {
-        "off": "off",
-        "minimal": "high",
-        "low": "high",
-        "medium": "high",
-        "high": "high",
-        "xhigh": "high",
-        "max": "high",
-        "invalid": "off"
-      }
-    },
-    {
-      "reasoning": true,
-      "thinkingLevelMap": {
-        "off": "none",
         "minimal": "minimal",
         "low": "low",
         "medium": "medium",
@@ -739,6 +678,37 @@
         "xhigh": "xhigh",
         "max": "max",
         "invalid": "minimal"
+      }
+    },
+    {
+      "reasoning": true,
+      "thinkingLevelMap": {
+        "off": "none",
+        "minimal": null,
+        "low": null,
+        "medium": null,
+        "high": "high",
+        "xhigh": null,
+        "max": "max"
+      },
+      "examples": [
+        "baseten/zai-org/GLM-5.2",
+        "zai/glm-5.2"
+      ],
+      "supported": [
+        "off",
+        "high",
+        "max"
+      ],
+      "clamp": {
+        "off": "off",
+        "minimal": "high",
+        "low": "high",
+        "medium": "high",
+        "high": "high",
+        "xhigh": "max",
+        "max": "max",
+        "invalid": "off"
       }
     },
     {
@@ -971,7 +941,7 @@
       },
       "examples": [
         "cloudflare-workers-ai/@cf/thinkingmachines/inkling-2-small",
-        "huggingface/thinkingmachines/Inkling-2-Mini"
+        "huggingface/thinkingmachines/Inkling"
       ],
       "supported": [
         "off",
@@ -1018,6 +988,36 @@
         "high": "high",
         "xhigh": "max",
         "max": "max",
+        "invalid": "off"
+      }
+    },
+    {
+      "reasoning": true,
+      "thinkingLevelMap": {
+        "off": "none",
+        "minimal": null,
+        "low": null,
+        "medium": null,
+        "high": "high",
+        "xhigh": null,
+        "max": null
+      },
+      "examples": [
+        "fireworks/accounts/fireworks/models/hy4-flash",
+        "huggingface/tencent/Hy4"
+      ],
+      "supported": [
+        "off",
+        "high"
+      ],
+      "clamp": {
+        "off": "off",
+        "minimal": "high",
+        "low": "high",
+        "medium": "high",
+        "high": "high",
+        "xhigh": "high",
+        "max": "high",
         "invalid": "off"
       }
     },
@@ -1097,7 +1097,7 @@
       },
       "examples": [
         "fireworks/accounts/fireworks/models/qwen4-max",
-        "openrouter/qwen/qwen4-max"
+        "huggingface/Qwen/Qwen4-35B-A3B"
       ],
       "supported": [
         "off",
@@ -1273,60 +1273,32 @@
     {
       "reasoning": true,
       "thinkingLevelMap": {
-        "off": null,
+        "off": "none",
         "minimal": null,
         "low": null,
         "medium": null,
         "high": "high",
-        "xhigh": null,
-        "max": "max"
-      },
-      "examples": [
-        "huggingface/deepseek-ai/DeepSeek-V4-Flash-0731",
-        "opencode/deepseek-v4-pro"
-      ],
-      "supported": [
-        "high",
-        "max"
-      ],
-      "clamp": {
-        "off": "high",
-        "minimal": "high",
-        "low": "high",
-        "medium": "high",
-        "high": "high",
-        "xhigh": "max",
-        "max": "max",
-        "invalid": "high"
-      }
-    },
-    {
-      "reasoning": true,
-      "thinkingLevelMap": {
-        "off": null,
-        "minimal": null,
-        "low": null,
-        "medium": null,
-        "high": "high",
-        "xhigh": null,
+        "xhigh": "xhigh",
         "max": null
       },
       "examples": [
-        "huggingface/deepseek-ai/DeepSeek-V4-Pro",
-        "openai/gpt-5-pro"
+        "huggingface/deepseek-ai/DeepSeek-V4-Flash",
+        "huggingface/deepseek-ai/DeepSeek-V4-Pro"
       ],
       "supported": [
-        "high"
+        "off",
+        "high",
+        "xhigh"
       ],
       "clamp": {
-        "off": "high",
+        "off": "off",
         "minimal": "high",
         "low": "high",
         "medium": "high",
         "high": "high",
-        "xhigh": "high",
-        "max": "high",
-        "invalid": "high"
+        "xhigh": "xhigh",
+        "max": "xhigh",
+        "invalid": "off"
       }
     },
     {
@@ -1342,7 +1314,7 @@
       },
       "examples": [
         "huggingface/ibm-granite/granite-4.2-8b",
-        "huggingface/tencent/Hy3"
+        "opencode-go/hy3"
       ],
       "supported": [
         "off",
@@ -1394,6 +1366,39 @@
     {
       "reasoning": true,
       "thinkingLevelMap": {
+        "off": null,
+        "minimal": "minimal",
+        "low": "low",
+        "medium": "medium",
+        "high": "high",
+        "xhigh": null,
+        "max": "max"
+      },
+      "examples": [
+        "huggingface/thinkingmachines/Inkling-2-Small",
+        "openrouter/thinkingmachines/inkling-2-small"
+      ],
+      "supported": [
+        "minimal",
+        "low",
+        "medium",
+        "high",
+        "max"
+      ],
+      "clamp": {
+        "off": "minimal",
+        "minimal": "minimal",
+        "low": "low",
+        "medium": "medium",
+        "high": "high",
+        "xhigh": "max",
+        "max": "max",
+        "invalid": "minimal"
+      }
+    },
+    {
+      "reasoning": true,
+      "thinkingLevelMap": {
         "off": "none",
         "minimal": null,
         "low": "low",
@@ -1403,8 +1408,8 @@
         "max": null
       },
       "examples": [
-        "huggingface/XiaomiMiMo/MiMo-V2.5",
-        "huggingface/XiaomiMiMo/MiMo-V2.5-Pro"
+        "huggingface/XiaomiMiMo/MiMo-V2.6-Flash-MOPD",
+        "huggingface/XiaomiMiMo/MiMo-V2.6-Flash-RL"
       ],
       "supported": [
         "off",
@@ -1460,6 +1465,35 @@
     {
       "reasoning": true,
       "thinkingLevelMap": {
+        "off": null,
+        "minimal": null,
+        "low": null,
+        "medium": null,
+        "high": "high",
+        "xhigh": null,
+        "max": null
+      },
+      "examples": [
+        "openai/gpt-5-pro",
+        "openrouter/openai/gpt-5-pro"
+      ],
+      "supported": [
+        "high"
+      ],
+      "clamp": {
+        "off": "high",
+        "minimal": "high",
+        "low": "high",
+        "medium": "high",
+        "high": "high",
+        "xhigh": "high",
+        "max": "high",
+        "invalid": "high"
+      }
+    },
+    {
+      "reasoning": true,
+      "thinkingLevelMap": {
         "off": "none",
         "minimal": "low",
         "low": "low",
@@ -1490,6 +1524,36 @@
         "xhigh": "xhigh",
         "max": "max",
         "invalid": "off"
+      }
+    },
+    {
+      "reasoning": true,
+      "thinkingLevelMap": {
+        "off": null,
+        "minimal": null,
+        "low": null,
+        "medium": null,
+        "high": "high",
+        "xhigh": null,
+        "max": "max"
+      },
+      "examples": [
+        "opencode/deepseek-v4-pro",
+        "qwen-token-plan/deepseek-v4-pro"
+      ],
+      "supported": [
+        "high",
+        "max"
+      ],
+      "clamp": {
+        "off": "high",
+        "minimal": "high",
+        "low": "high",
+        "medium": "high",
+        "high": "high",
+        "xhigh": "max",
+        "max": "max",
+        "invalid": "high"
       }
     },
     {
@@ -1562,6 +1626,7 @@
         "max": "max"
       },
       "examples": [
+        "opencode/tinsel-alpha-free",
         "opencode-go/kimi-k3"
       ],
       "supported": [
@@ -1615,37 +1680,6 @@
       "reasoning": true,
       "thinkingLevelMap": {
         "off": "none",
-        "minimal": null,
-        "low": null,
-        "medium": null,
-        "high": "high",
-        "xhigh": "xhigh",
-        "max": null
-      },
-      "examples": [
-        "openrouter/deepseek/deepseek-v4-flash",
-        "openrouter/deepseek/deepseek-v4-pro"
-      ],
-      "supported": [
-        "off",
-        "high",
-        "xhigh"
-      ],
-      "clamp": {
-        "off": "off",
-        "minimal": "high",
-        "low": "high",
-        "medium": "high",
-        "high": "high",
-        "xhigh": "xhigh",
-        "max": "xhigh",
-        "invalid": "off"
-      }
-    },
-    {
-      "reasoning": true,
-      "thinkingLevelMap": {
-        "off": "none",
         "minimal": "minimal",
         "low": null,
         "medium": null,
@@ -1670,35 +1704,6 @@
         "xhigh": "high",
         "max": "high",
         "invalid": "off"
-      }
-    },
-    {
-      "reasoning": true,
-      "thinkingLevelMap": {
-        "off": null,
-        "minimal": null,
-        "low": null,
-        "medium": "medium",
-        "high": "high",
-        "xhigh": null,
-        "max": null
-      },
-      "examples": [
-        "openrouter/nex-agi/nex-n2.6"
-      ],
-      "supported": [
-        "medium",
-        "high"
-      ],
-      "clamp": {
-        "off": "medium",
-        "minimal": "medium",
-        "low": "medium",
-        "medium": "medium",
-        "high": "high",
-        "xhigh": "high",
-        "max": "high",
-        "invalid": "medium"
       }
     },
     {
@@ -1787,38 +1792,6 @@
     {
       "reasoning": true,
       "thinkingLevelMap": {
-        "off": null,
-        "minimal": "minimal",
-        "low": "low",
-        "medium": "medium",
-        "high": "high",
-        "xhigh": null,
-        "max": "max"
-      },
-      "examples": [
-        "openrouter/thinkingmachines/inkling-2-small"
-      ],
-      "supported": [
-        "minimal",
-        "low",
-        "medium",
-        "high",
-        "max"
-      ],
-      "clamp": {
-        "off": "minimal",
-        "minimal": "minimal",
-        "low": "low",
-        "medium": "medium",
-        "high": "high",
-        "xhigh": "max",
-        "max": "max",
-        "invalid": "minimal"
-      }
-    },
-    {
-      "reasoning": true,
-      "thinkingLevelMap": {
         "minimal": null,
         "low": null,
         "medium": null,
@@ -1827,8 +1800,8 @@
         "max": "max"
       },
       "examples": [
-        "qwen-token-plan/glm-5",
-        "qwen-token-plan/glm-5.1"
+        "qwen-token-plan/glm-5.1",
+        "qwen-token-plan-cn/glm-5.1"
       ],
       "supported": [
         "off",
@@ -1844,34 +1817,6 @@
         "xhigh": "max",
         "max": "max",
         "invalid": "off"
-      }
-    },
-    {
-      "reasoning": true,
-      "thinkingLevelMap": {
-        "off": null,
-        "minimal": null,
-        "low": "low",
-        "medium": null,
-        "high": null,
-        "xhigh": null,
-        "max": null
-      },
-      "examples": [
-        "radius/recursive/flint"
-      ],
-      "supported": [
-        "low"
-      ],
-      "clamp": {
-        "off": "low",
-        "minimal": "low",
-        "low": "low",
-        "medium": "low",
-        "high": "low",
-        "xhigh": "low",
-        "max": "low",
-        "invalid": "low"
       }
     },
     {

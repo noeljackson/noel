@@ -127,9 +127,18 @@ The committed TypeScript parity fixtures are:
   upstream's order, every model with every field, and the model each provider
   starts on (`defaultModelPerProvider`). This file is also data: `noel-ai`
   compiles it in as noel's built-in catalog, so regenerating it changes the
-  models noel knows. Upstream generates the catalog from the providers' listings
-  when the reference image is built, so the file is a snapshot of that moment
-  and drifts with the listings, not only with upstream's source.
+  models noel knows. Upstream generates the catalog from eight listings the
+  providers publish (models.dev, OpenRouter, the Vercel AI Gateway, NVIDIA
+  NIM, Radius). No record of them is in upstream's tree, so the file used to
+  be a snapshot of whenever the image was built and moved with the listings
+  every day. The listings are recorded now
+  (`tests/fixtures/ts-parity/model-catalog-sources/`, `snapshot.json` names
+  each one's URL and SHA-256 and the recording's time) and replayed when the
+  image is built, so the file is a function of the reference commit and of
+  that recording; its `source.catalogSources.recordedAt` says which. A listing
+  the recording lacks fails the image build instead of reaching the network.
+  Move the data on purpose with `make model-catalog-snapshot` (see
+  `docs/parity.md`).
 - `model-resolution.json`: how upstream picks a model, from its own functions
   on its built-in catalog: `--model`/`--provider`/`--thinking` resolution
   (`resolveCliModel`), scope patterns (`resolveModelScopeFromModels`), exact

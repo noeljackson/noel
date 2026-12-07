@@ -3,7 +3,7 @@
     "repository": "https://github.com/earendil-works/pi",
     "ref": "main",
     "package": "packages/env",
-    "envCommit": "dbc8075abb0c1dc6da679c5bdbb730efc09a2cec",
+    "envCommit": "73076d8852c475c1eb3e5cb06d767c0524ef2c3b",
     "script": "/ts-parity/pi-env-ssh-fixture.ts"
   },
   "format": {

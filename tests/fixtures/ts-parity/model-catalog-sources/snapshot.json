@@ -1,0 +1,53 @@
+{
+	"recordedAt": "2026-12-06T15:51:16.560Z",
+	"sources": [
+		{
+			"name": "models-dev",
+			"url": "https://models.dev/experimental/v2.0/api.json",
+			"file": "models-dev.json",
+			"sha256": "537429ddf43624ca4c38480b44f815a8af98224a831ba9d08687d5a1d76c0111"
+		},
+		{
+			"name": "models-dev-decisions",
+			"url": "https://models.dev/models.json?type=decision",
+			"file": "models-dev-decisions.json",
+			"sha256": "0f4fc3d9ac7ff4e4b35b667f235ae8ea1710671aecdbbe1aba631a637b3020b7"
+		},
+		{
+			"name": "openrouter",
+			"url": "https://openrouter.ai/api/v1/models",
+			"file": "openrouter.json",
+			"sha256": "68add8fd70ff285dc5cc9c475e1b6e51c4c034530cc722fac5b38200f3107a6a"
+		},
+		{
+			"name": "openrouter-image",
+			"url": "https://openrouter.ai/api/v1/models?output_modalities=image",
+			"file": "openrouter-image.json",
+			"sha256": "0b8a15cb7fb9ff68f19eb51f7c6ba80e474c0a309a70faee53883db3c1411dd7"
+		},
+		{
+			"name": "openrouter-decisions",
+			"url": "https://openrouter.ai/api/v1/models?output_modalities=decisions",
+			"file": "openrouter-decisions.json",
+			"sha256": "4b936172d141c6cff218f721148a910ed9249031bce927de77b4ba08bc8b6db0"
+		},
+		{
+			"name": "vercel-ai-gateway",
+			"url": "https://ai-gateway.vercel.sh/v1/models",
+			"file": "vercel-ai-gateway.json",
+			"sha256": "5e0ebda3ad5cc8580b6cef20be233f76689f028fc57a1f1b6039f181c51d1197"
+		},
+		{
+			"name": "nvidia-nim",
+			"url": "https://integrate.api.nvidia.com/v1/models",
+			"file": "nvidia-nim.json",
+			"sha256": "d86633f03f2f584853c692b51c67e0da2983f910ceea8d62cf44377a3154de64"
+		},
+		{
+			"name": "radius",
+			"url": "https://radius.pi.dev/v1/config",
+			"file": "radius.json",
+			"sha256": "f35e8313843b6d52fc088c28e5e6d5054ca366a949797bb3542e9ed0bbbf512c"
+		}
+	]
+}

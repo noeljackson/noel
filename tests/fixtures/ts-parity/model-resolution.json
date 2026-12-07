@@ -458,7 +458,7 @@
       "expected": {
         "model": {
           "provider": "minimax",
-          "id": "MiniMax-M3.1-Flash"
+          "id": "MiniMax-M4"
         },
         "thinkingLevel": null,
         "warning": null,
@@ -534,10 +534,13 @@
         "authenticated": []
       },
       "expected": {
-        "model": null,
+        "model": {
+          "provider": "vercel-ai-gateway",
+          "id": "zai/glm-5v-turbo"
+        },
         "thinkingLevel": null,
         "warning": null,
-        "error": "Model \"glm-5\" is ambiguous across providers: qwen-token-plan-cn/glm-5, qwen-token-plan/glm-5. No matching provider is authenticated. Use --provider or provider/model."
+        "error": null
       }
     },
     {
@@ -1477,16 +1480,6 @@
           },
           {
             "provider": "anthropic",
-            "id": "claude-sonnet-4-5",
-            "thinkingLevel": null
-          },
-          {
-            "provider": "anthropic",
-            "id": "claude-sonnet-4-5-20250929",
-            "thinkingLevel": null
-          },
-          {
-            "provider": "anthropic",
             "id": "claude-sonnet-4-6",
             "thinkingLevel": null
           },
@@ -1583,16 +1576,6 @@
           },
           {
             "provider": "anthropic",
-            "id": "claude-sonnet-4-5",
-            "thinkingLevel": null
-          },
-          {
-            "provider": "anthropic",
-            "id": "claude-sonnet-4-5-20250929",
-            "thinkingLevel": null
-          },
-          {
-            "provider": "anthropic",
             "id": "claude-sonnet-4-6",
             "thinkingLevel": null
           },
@@ -1629,6 +1612,21 @@
           {
             "provider": "openrouter",
             "id": "anthropic/claude-haiku-5.5",
+            "thinkingLevel": null
+          },
+          {
+            "provider": "openrouter",
+            "id": "anthropic/claude-mythos-5",
+            "thinkingLevel": null
+          },
+          {
+            "provider": "openrouter",
+            "id": "anthropic/claude-mythos-5.1",
+            "thinkingLevel": null
+          },
+          {
+            "provider": "openrouter",
+            "id": "anthropic/claude-mythos-5.2",
             "thinkingLevel": null
           },
           {
@@ -1748,11 +1746,6 @@
           },
           {
             "provider": "openrouter",
-            "id": "anthropic/claude-sonnet-4.5:batch",
-            "thinkingLevel": null
-          },
-          {
-            "provider": "openrouter",
             "id": "anthropic/claude-sonnet-4.6:batch",
             "thinkingLevel": null
           },
@@ -1849,16 +1842,6 @@
           },
           {
             "provider": "anthropic",
-            "id": "claude-sonnet-4-5",
-            "thinkingLevel": null
-          },
-          {
-            "provider": "anthropic",
-            "id": "claude-sonnet-4-5-20250929",
-            "thinkingLevel": null
-          },
-          {
-            "provider": "anthropic",
             "id": "claude-sonnet-4-6",
             "thinkingLevel": null
           },
@@ -1940,16 +1923,6 @@
       },
       "expected": {
         "models": [
-          {
-            "provider": "anthropic",
-            "id": "claude-sonnet-4-5",
-            "thinkingLevel": null
-          },
-          {
-            "provider": "anthropic",
-            "id": "claude-sonnet-4-5-20250929",
-            "thinkingLevel": null
-          },
           {
             "provider": "anthropic",
             "id": "claude-sonnet-4-6",
@@ -2073,6 +2046,21 @@
           },
           {
             "provider": "openrouter",
+            "id": "anthropic/claude-mythos-5",
+            "thinkingLevel": null
+          },
+          {
+            "provider": "openrouter",
+            "id": "anthropic/claude-mythos-5.1",
+            "thinkingLevel": null
+          },
+          {
+            "provider": "openrouter",
+            "id": "anthropic/claude-mythos-5.2",
+            "thinkingLevel": null
+          },
+          {
+            "provider": "openrouter",
             "id": "anthropic/claude-opus-4.1",
             "thinkingLevel": null
           },
@@ -2184,11 +2172,6 @@
           {
             "provider": "openrouter",
             "id": "anthropic/claude-opus-5.5:batch",
-            "thinkingLevel": null
-          },
-          {
-            "provider": "openrouter",
-            "id": "anthropic/claude-sonnet-4.5:batch",
             "thinkingLevel": null
           },
           {
@@ -2570,19 +2553,9 @@
             "thinkingLevel": null
           },
           {
-            "provider": "huggingface",
-            "id": "moonshotai/Kimi-K2-Instruct",
-            "thinkingLevel": "low"
-          },
-          {
-            "provider": "huggingface",
-            "id": "moonshotai/Kimi-K2-Instruct-0905",
-            "thinkingLevel": "low"
-          },
-          {
-            "provider": "huggingface",
-            "id": "moonshotai/Kimi-K2-Thinking",
-            "thinkingLevel": "low"
+            "provider": "minimax",
+            "id": "MiniMax-M4",
+            "thinkingLevel": null
           },
           {
             "provider": "huggingface",
@@ -4045,19 +4018,10 @@
                 "image"
               ],
               "cost": {
-                "input": 1.25,
-                "output": 10,
-                "cacheRead": 0.125,
-                "cacheWrite": 0,
-                "tiers": [
-                  {
-                    "inputTokensAbove": 200000,
-                    "input": 2.5,
-                    "output": 15,
-                    "cacheRead": 0.25,
-                    "cacheWrite": 0
-                  }
-                ]
+                "input": 0.75,
+                "output": 3.75,
+                "cacheRead": 0.075,
+                "cacheWrite": 0
               },
               "contextWindow": 1048576,
               "maxTokens": 65536
@@ -5039,12 +5003,15 @@
           "response": {
             "success": true,
             "model": {
-              "id": "claude-sonnet-4-5",
-              "name": "Claude Sonnet 4.5 (latest)",
+              "id": "claude-sonnet-4-6",
+              "name": "Claude Sonnet 4.6",
               "api": "anthropic-messages",
               "provider": "anthropic",
               "baseUrl": "https://api.anthropic.com",
               "reasoning": true,
+              "thinkingLevelMap": {
+                "max": "max"
+              },
               "input": [
                 "text",
                 "image"
@@ -5055,8 +5022,8 @@
                 "cacheRead": 0.3,
                 "cacheWrite": 3.75
               },
-              "contextWindow": 200000,
-              "maxTokens": 64000
+              "contextWindow": 1000000,
+              "maxTokens": 128000
             },
             "thinkingLevel": "low"
           }
