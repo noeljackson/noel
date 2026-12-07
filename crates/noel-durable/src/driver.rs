@@ -94,6 +94,7 @@ enum Request {
     DocumentRead {
         document: String,
         key: String,
+        history: noel_core::DocumentHistory,
         reply: oneshot::Sender<Option<Value>>,
     },
     DocumentCommit {
@@ -280,12 +281,18 @@ impl Handle {
         let _ = self.requests.send(Request::Resume);
     }
 
-    pub(crate) async fn document_read(&self, document: &str, key: &str) -> Option<Value> {
+    pub(crate) async fn document_read(
+        &self,
+        document: &str,
+        key: &str,
+        history: noel_core::DocumentHistory,
+    ) -> Option<Value> {
         let (reply, done) = oneshot::channel();
         self.requests
             .send(Request::DocumentRead {
                 document: document.to_owned(),
                 key: key.to_owned(),
+                history,
                 reply,
             })
             .ok()?;
@@ -614,15 +621,12 @@ async fn driver(
             Request::DocumentRead {
                 document,
                 key,
+                history,
                 reply,
             } => {
                 let value = controller
                     .runtime()
-                    .session()
-                    .documents
-                    .get(&document)
-                    .and_then(|document| document.get(&key))
-                    .cloned();
+                    .document_value(&document, &key, history);
                 let _ = reply.send(value);
             }
             Request::DocumentCommit { writes, reply } => {
@@ -896,15 +900,12 @@ async fn hook_request(controller: &mut SessionController<SdkHost>, request: Requ
         Request::DocumentRead {
             document,
             key,
+            history,
             reply,
         } => {
             let value = controller
                 .runtime()
-                .session()
-                .documents
-                .get(&document)
-                .and_then(|document| document.get(&key))
-                .cloned();
+                .document_value(&document, &key, history);
             let _ = reply.send(value);
         }
         Request::DocumentCommit { reply, .. } => {
@@ -1040,14 +1041,16 @@ fn busy_request(request: Request, run: &mut Busy<'_, SdkHost>) {
         Request::DocumentRead {
             document,
             key,
+            history,
             reply,
         } => {
+            // While a run is active the tool host serves the read, as it
+            // serves every other of this run's document reads.
             let value = run
-                .session()
-                .documents
-                .get(&document)
-                .and_then(|document| document.get(&key))
-                .cloned();
+                .host()
+                .tool_runtime
+                .as_ref()
+                .and_then(|host| host.read_document(&document, &key, history));
             let _ = reply.send(value);
         }
         Request::DocumentCommit { reply, .. } => {

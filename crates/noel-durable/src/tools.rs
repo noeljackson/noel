@@ -102,7 +102,7 @@ impl ToolContext<'_> {
         key: &str,
     ) -> Option<T> {
         let engine = self.engine.upgrade()?;
-        crate::documents::decode(engine.read_document(document.name, key))
+        crate::documents::decode(engine.read_document(document.name, key, document.history))
     }
 
     pub async fn write_document<T: serde::Serialize>(
@@ -404,13 +404,46 @@ impl RegistryHost {
         candidate
     }
 
-    fn read_document(&self, document: &str, key: &str) -> Option<Value> {
-        self.documents
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .get(document)
-            .and_then(|document| document.get(key))
-            .cloned()
+    /// A document key's value, by the document's history: the current
+    /// state, or for a rewindable document the state as of the latest rewind
+    /// or undo, read from the journal (`DocumentTimeline`) so a live harness
+    /// and a reopened one agree. A harness on memory with no journal has no
+    /// rewind to be as of, so its current state is the only state.
+    pub(crate) fn read_document(
+        &self,
+        document: &str,
+        key: &str,
+        history: noel_core::DocumentHistory,
+    ) -> Option<Value> {
+        let current = || {
+            self.documents
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .get(document)
+                .and_then(|document| document.get(key))
+                .cloned()
+        };
+        match history {
+            noel_core::DocumentHistory::Latest => current(),
+            noel_core::DocumentHistory::Rewindable => {
+                let timeline = noel_core::DocumentTimeline::from_bytes(
+                    self.storage.path(),
+                    &self.storage.read().ok()?,
+                )
+                .ok()?;
+                timeline
+                    .as_of_rewind
+                    .unwrap_or_else(|| {
+                        self.documents
+                            .lock()
+                            .unwrap_or_else(PoisonError::into_inner)
+                            .clone()
+                    })
+                    .get(document)
+                    .and_then(|document| document.get(key))
+                    .cloned()
+            }
+        }
     }
 
     fn write_documents(&self, writes: Vec<noel_core::DurableDocumentWrite>) -> Result<(), String> {

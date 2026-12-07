@@ -330,3 +330,62 @@ pub(crate) fn apply_session_record(state: &mut Option<SessionState>, record: Ses
         },
     }
 }
+
+/// What the journal says about a rewind, for the documents: read afresh
+/// each time from the journal, so a live session and a reloaded one agree.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct DocumentTimeline {
+    /// The history entry of the latest rewind or undo (its `Reset` entry),
+    /// if the journal holds one. A rewindable document is read as of it.
+    pub rewound_at_entry: Option<u64>,
+    /// How many history entries the journal makes (the id of its last, 0
+    /// when none): the "end" an as-of read stops after.
+    pub entries: u64,
+    /// The documents as of `rewound_at_entry`, when there was a rewind.
+    pub as_of_rewind: Option<BTreeMap<String, BTreeMap<String, Value>>>,
+}
+
+impl DocumentTimeline {
+    /// The timeline of a journal's bytes (`path` names it in an error).
+    pub fn from_bytes(path: &Path, content: &[u8]) -> Result<Self, SessionError> {
+        document_timeline(path, content)
+    }
+}
+
+/// Replays the journal once and reads the document timeline off it. Entry
+/// ids are the history's (`history.rs`): they count the records that make an
+/// entry, in journal order, and survive a compaction checkpoint, which keeps
+/// every such record. A `Documents` record makes no entry, so a write made
+/// before the record that makes entry N is part of the documents as of N.
+pub(crate) fn document_timeline(
+    path: &Path,
+    content: &[u8],
+) -> Result<DocumentTimeline, SessionError> {
+    let records = std::str::from_utf8(content).map_err(|error| SessionError::Read {
+        path: path.to_path_buf(),
+        source: std::io::Error::new(std::io::ErrorKind::InvalidData, error),
+    })?;
+    let mut state: Option<SessionState> = None;
+    let mut timeline = DocumentTimeline::default();
+    for line in records.lines() {
+        if line.trim().is_empty() {
+            continue;
+        }
+        let Ok(record) = serde_json::from_str::<SessionRecord>(line) else {
+            // What the session does not read (a torn tail) is no timeline.
+            continue;
+        };
+        let makes_entry = history_record(&record).is_some();
+        apply_session_record(&mut state, record.clone());
+        if makes_entry {
+            timeline.entries += 1;
+            if matches!(record, SessionRecord::MessagesSnapshot { .. }) {
+                timeline.rewound_at_entry = Some(timeline.entries);
+                // The documents as of this rewind are the state now; the
+                // writes after it are not part of them.
+                timeline.as_of_rewind = state.as_ref().map(|state| state.documents.clone());
+            }
+        }
+    }
+    Ok(timeline)
+}

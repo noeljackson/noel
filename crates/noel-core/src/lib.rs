@@ -145,6 +145,14 @@ pub enum MessageRole {
     System,
 }
 
+/// How a document's past is kept and read: only its current state, or
+/// addressable, so a rewind reads the document as of the rewind.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DocumentHistory {
+    Latest,
+    Rewindable,
+}
+
 /// What a tool's result asks of the run after it (upstream `ToolControl`).
 /// A round ends the run without another model request when every result of
 /// the round sets `terminate`; one result that does not ask is a no-op for
@@ -2101,6 +2109,16 @@ impl SessionStore {
         Ok((store, state))
     }
 
+    /// The journal's document timeline: the documents as of the latest
+    /// rewind or undo, the entry that rewind made, and how many entries the
+    /// journal has (`journal::document_timeline`). Read afresh each time, so
+    /// a live session and a reloaded one agree. A rewindable document is
+    /// read as of the rewind; a latest-only one as of the end, which is
+    /// `session().documents`.
+    pub fn document_timeline(&self) -> Result<journal::DocumentTimeline, SessionError> {
+        journal::document_timeline(self.storage.path(), &self.storage.read()?)
+    }
+
     /// Starts a new session in an empty storage.
     pub fn create_in_storage(
         storage: storage::Storage,
@@ -3195,6 +3213,44 @@ impl Runtime {
         }
         self.refresh_extension_registrations().await;
     }
+    /// A document key's value, by the document's history: the current
+    /// state, or for a rewindable document the state as of the latest rewind
+    /// or undo (`document_timeline`), which is the current state when
+    /// nothing was rewound. Read from the journal each time, so a live
+    /// session and a reopened one agree.
+    pub fn document_value(
+        &self,
+        document: &str,
+        key: &str,
+        history: DocumentHistory,
+    ) -> Option<Value> {
+        match history {
+            DocumentHistory::Latest => self
+                .session
+                .documents
+                .get(document)
+                .and_then(|document| document.get(key))
+                .cloned(),
+            DocumentHistory::Rewindable => {
+                let Some(store) = &self.store else {
+                    return self
+                        .session
+                        .documents
+                        .get(document)
+                        .and_then(|document| document.get(key))
+                        .cloned();
+                };
+                let timeline = store.document_timeline().ok()?;
+                timeline
+                    .as_of_rewind
+                    .unwrap_or_else(|| self.session.documents.clone())
+                    .get(document)
+                    .and_then(|document| document.get(key))
+                    .cloned()
+            }
+        }
+    }
+
     pub fn store(&self) -> Option<&SessionStore> {
         self.store.as_ref()
     }
