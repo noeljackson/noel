@@ -3,14 +3,13 @@ name: CI
 on:
   push:
     branches: [main]
+  # Every pull request, whatever its base: a slice stacked on another
+  # branch (#239 on #238, #240 on #239) is evaluated as well as one that
+  # reaches `main` directly. The filter on `main` was the first commit's
+  # boilerplate; with it, retargeting a PR onto a stack silently stopped
+  # its CI, and a prefix on the base cannot express a stack of any depth.
+  # Concurrency is per ref, so stacked PRs do not cancel one another.
   pull_request:
-    # `main`, and the root of a stack: a pull request based on a drift branch
-    # (a slice stacked on #238) is evaluated too, not only the one that
-    # reaches `main` directly. Before this, retargeting a PR onto the stack
-    # root silently stopped its CI.
-    branches:
-      - main
-      - "parity/drift-*"
   # The parity drift job dispatches CI on its bot branch: pull requests opened
   # with GITHUB_TOKEN do not trigger pull_request workflows.
   workflow_dispatch:
