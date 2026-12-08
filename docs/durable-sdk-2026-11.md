@@ -83,6 +83,30 @@ And for embedding:
   duplication, not as a goal of their own.
 - **Not ported:** `StoreStorage`, IndexedDB, Durable Objects and telemetry
   spans. Recorded in the register.
+- **Upstream's tagged unions (`32c71a6d4`, 2026-11-20).** Upstream made
+  Durable's unions tagged instead of telling them apart with `in` checks:
+  `SignalState` (`{ kind: "value", value }` or `{ kind: "expired" }`), tool
+  parks (`{ kind: "sleep" | "wait", ... }`, flat), `onYield` results
+  (`{ kind: "tasks", tasks }`), wraps, `CommitResult`, and `submit` became
+  `admit`. In Rust the tag is the variant, so `SignalState` is
+  `Value { value }` | `Expired`; it also carries the same `kind` on the wire
+  (`#[serde(tag = "kind")]`, as `ToolPark` does), because a task records its
+  signal states in its result and the `taskSignals` golden asserts that form.
+  What a task's memo stores for a key (`pi.signal.<name>/<key>`:
+  `{ version, value, consumed? }` or `{ expired: true }`) is a separate shape
+  that upstream left as records already hold it, and noel's memos already
+  match it, so journals written before the port are read as they were.
+- **The SDK needed no park port; the golden generator did.** `ToolPark` was
+  written tagged from the first (slice 6, after upstream's change), and
+  `admit` is noel's name already. What stayed on the old shapes was
+  `scripts/ts-parity/durable-fixture.ts`: its `toolParks` scenario returned
+  `{ sleep: { ... } }` (nested, untagged), which upstream reads as a plain
+  result, so the tool never parked and the scenario's poll never ended, and
+  its `onYield` hook returned `{ tasks }` without `kind`, so the review task
+  never ran (`runs: 0`). The goldens stopped being generated from 2026-11-28
+  and said nothing. Regenerated at `e00d10b5cc01`, 17 of 19 are byte-identical
+  to `841dc6050` apart from the recorded commit; `taskSignals` carries the
+  tagged `SignalState`, and `onYield` is `runs: 1` again.
 
 ## Goldens
 

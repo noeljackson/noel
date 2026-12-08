@@ -49,7 +49,7 @@ impl Tool for WaitingTool {
                 .push((context.wake.cloned(), context.checkpoint.cloned()));
             let first = context.memo("server", json!("pod-1")).await;
             assert_eq!(first, json!("pod-1"));
-            if let Some(SignalState::Value(value)) = context.read_signal(&DONE, "build").await {
+            if let Some(SignalState::Value { value }) = context.read_signal(&DONE, "build").await {
                 return ToolResult::text(value);
             }
             ToolResult::sleep(
@@ -80,8 +80,8 @@ impl ToolGate for ApprovalGate {
     ) -> Pin<Box<dyn Future<Output = GateDecision> + Send + 'a>> {
         Box::pin(async move {
             match context.read_signal(&DONE, "approve").await {
-                Some(SignalState::Value(value)) if value == "yes" => GateDecision::Allow,
-                Some(SignalState::Value(_)) => GateDecision::Block("not approved".into()),
+                Some(SignalState::Value { value }) if value == "yes" => GateDecision::Allow,
+                Some(SignalState::Value { .. }) => GateDecision::Block("not approved".into()),
                 _ => GateDecision::Park(ToolPark::Sleep {
                     until: None,
                     signals: vec![(DONE.name.to_owned(), "approve".to_owned())],

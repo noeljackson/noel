@@ -15,6 +15,7 @@ use std::sync::{Arc, Mutex, PoisonError, Weak};
 use noel_core::plugins::{PluginTool, PluginToolHost, PluginToolOutput};
 use noel_core::storage::Storage;
 use noel_core::DurableTaskRecord;
+use noel_core::ToolControl;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use tokio::sync::Notify;
@@ -177,6 +178,10 @@ pub struct ToolResult {
     pub output: String,
     pub is_error: bool,
     pub park: Option<ToolPark>,
+    /// What the result asks of the run after it (upstream `ToolControl`).
+    /// A result that sets `terminate` ends the run once every result of its
+    /// round does; the assistant text so far is the run's answer.
+    pub control: ToolControl,
 }
 
 impl ToolResult {
@@ -185,6 +190,17 @@ impl ToolResult {
             output: output.into(),
             is_error: false,
             park: None,
+            control: ToolControl::default(),
+        }
+    }
+
+    /// A result that ends the run once every result of its round does
+    /// (upstream's `control: { terminate: true }`), as a plan-submission
+    /// tool does: the turn is over and no further model request is made.
+    pub fn terminate(output: impl Into<String>) -> ToolResult {
+        ToolResult {
+            control: ToolControl { terminate: true },
+            ..ToolResult::text(output)
         }
     }
 
@@ -193,6 +209,7 @@ impl ToolResult {
             output: output.into(),
             is_error: true,
             park: None,
+            control: ToolControl::default(),
         }
     }
 
@@ -209,6 +226,7 @@ impl ToolResult {
                 signals,
                 checkpoint,
             }),
+            control: ToolControl::default(),
         }
     }
 
@@ -221,6 +239,7 @@ impl ToolResult {
                 policy,
                 checkpoint,
             }),
+            control: ToolControl::default(),
         }
     }
 }
@@ -430,9 +449,8 @@ impl RegistryHost {
         if state.get("expired") == Some(&Value::Bool(true)) {
             return Some(SignalState::Expired);
         }
-        serde_json::from_value(state.get("value")?.clone())
-            .ok()
-            .map(SignalState::Value)
+        let value = serde_json::from_value(state.get("value")?.clone()).ok()?;
+        Some(SignalState::Value { value })
     }
 
     pub(crate) fn signal(&self, id: &str, signal: &str, key: &str, value: Value) -> SignalResult {
@@ -682,6 +700,7 @@ impl RegistryHost {
         let stored = StoredResult {
             output: result.output.clone(),
             is_error: result.is_error,
+            control: result.control,
         };
         record.state = serde_json::json!({"status": "terminal", "outcome": stored});
         let _ = self.save(record.clone());
@@ -837,11 +856,17 @@ enum ParkState {
     Invalid(String),
 }
 
+/// A result kept in a task's state across a park. `control` is kept with
+/// it, defaulted, so a tool that wakes and then asks to end the run has
+/// that ask survive a restart, and a state written before the field reads
+/// as asking nothing.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct StoredResult {
     output: String,
     #[serde(default)]
     is_error: bool,
+    #[serde(default)]
+    control: ToolControl,
 }
 
 impl From<StoredResult> for ToolResult {
@@ -850,6 +875,7 @@ impl From<StoredResult> for ToolResult {
             output: value.output,
             is_error: value.is_error,
             park: None,
+            control: value.control,
         }
     }
 }
@@ -873,6 +899,7 @@ impl PluginToolHost for RegistryHost {
             PluginToolOutput {
                 output: result.output,
                 is_error: result.is_error,
+                control: result.control,
             }
         })
     }

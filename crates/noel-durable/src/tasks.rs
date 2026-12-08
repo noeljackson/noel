@@ -173,7 +173,9 @@ impl<I, S> TaskContext<I, S> {
             return Some(SignalState::Expired);
         }
         let value = state.get("value")?.clone();
-        serde_json::from_value(value).ok().map(SignalState::Value)
+        serde_json::from_value(value)
+            .ok()
+            .map(|value| SignalState::Value { value })
     }
 
     /// The first value written under `name`, writing `value` if none:
@@ -474,10 +476,18 @@ impl<T> Clone for SignalKey<T> {
 }
 
 /// A key's state: the value delivered under it, or expired because its
-/// sleep's deadline came first (upstream `SignalState`).
-#[derive(Debug, Clone, PartialEq)]
+/// sleep's deadline came first (upstream `SignalState`, a tagged union since
+/// its `32c71a6d4`: `{ kind: "value", value }` or `{ kind: "expired" }`). The
+/// tag is the variant here, and the same `kind` on the wire, as `ToolPark`
+/// does: a task records its signal states in its result (the Durable
+/// `taskSignals` golden), so the wire form is upstream's. What a task's memo
+/// stores for a key (`pi.signal.<name>/<key>`: `{ version, value, consumed? }`
+/// or `{ expired: true }`) is a separate shape that upstream kept as records
+/// already hold it, and so does noel.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case", tag = "kind")]
 pub enum SignalState<T> {
-    Value(T),
+    Value { value: T },
     Expired,
 }
 

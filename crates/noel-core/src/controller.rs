@@ -1472,6 +1472,7 @@ pub(crate) fn mirror(session: &mut SessionState, event: &TurnEvent) {
                 name: call.name.clone(),
                 result: output.clone(),
                 is_error: *is_error,
+                control: Default::default(),
             });
             session.messages.push(ConversationMessage {
                 role: MessageRole::Tool,

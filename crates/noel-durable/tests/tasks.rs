@@ -554,7 +554,7 @@ mod sleep {
 /// Slice 5: signals (upstream harness-signals).
 mod signals {
     use super::*;
-    use noel_durable::{define_signal, SignalResult, SignalState, SignalToken, TaskState as State};
+    use noel_durable::{define_signal, SignalResult, SignalToken, TaskState as State};
 
     #[derive(serde::Serialize, serde::Deserialize, Clone)]
     struct Answer {
@@ -597,11 +597,16 @@ mod signals {
                     let keys = ctx.input.keys.clone();
                     let mut states = Vec::new();
                     for key in &keys {
-                        states.push(match ctx.read_signal(&ANSWER, key).await {
-                            Some(SignalState::Value(answer)) => json!({ "value": answer }),
-                            Some(SignalState::Expired) => json!({ "expired": true }),
-                            None => Value::Null,
-                        });
+                        // The state's own wire form (upstream's tagged `SignalState`),
+                        // not a copy of it written here.
+                        states.push(
+                            ctx.read_signal(&ANSWER, key)
+                                .await
+                                .map(|state| {
+                                    serde_json::to_value(state).expect("SignalState serialises")
+                                })
+                                .unwrap_or(Value::Null),
+                        );
                     }
                     let wake = ctx.wake().cloned();
                     ctx.commit(TaskCommit::Completed(
@@ -695,7 +700,7 @@ mod signals {
         );
         assert_eq!(
             result["states"],
-            json!([{ "value": { "text": "yes" } }]),
+            json!([{ "kind": "value", "value": { "text": "yes" } }]),
             "the value was kept"
         );
         harness.close().await.expect("close");
@@ -741,7 +746,10 @@ mod signals {
         };
         assert_eq!(result["wake"]["key"], json!("b"));
         assert_eq!(result["states"][0], json!(null));
-        assert_eq!(result["states"][1], json!({ "value": { "text": "bee" } }));
+        assert_eq!(
+            result["states"][1],
+            json!({ "kind": "value", "value": { "text": "bee" } })
+        );
         harness.close().await.expect("close");
     }
 
@@ -761,7 +769,7 @@ mod signals {
         );
         assert_eq!(
             golden["outcome"]["expire"]["outcome"]["states"],
-            json!([{ "expired": true }])
+            json!([{ "kind": "expired" }])
         );
         let (opts, clock) = options(1_000);
         let harness = Harness::in_memory(opts).await.expect("open");
@@ -795,7 +803,7 @@ mod signals {
             panic!("it wakes expired: {:?}", settled.state)
         };
         assert_eq!(result["wake"], json!({"reason": "expired"}));
-        assert_eq!(result["states"], json!([{ "expired": true }]));
+        assert_eq!(result["states"], json!([{ "kind": "expired" }]));
         harness.close().await.expect("close");
     }
 }

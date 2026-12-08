@@ -308,6 +308,9 @@ pub(crate) async fn execute_model_tool_call_with(
         .cloned();
     let mut is_error = false;
     let mut images = Vec::new();
+    // What the result asks of the run after it: only a plugin's tool can
+    // ask anything today; every other arm asks nothing.
+    let mut control = ToolControl::default();
     let outputs = if let Some(extension_tool) =
         extension_tool.filter(|_| model_tool_enabled(runtime, &tool_call.name))
     {
@@ -327,6 +330,7 @@ pub(crate) async fn execute_model_tool_call_with(
                         )
                         .await;
                     is_error = outcome.is_error;
+                    control = outcome.control;
                     vec![outcome.output]
                 }
                 None => {
@@ -557,7 +561,13 @@ pub(crate) async fn execute_model_tool_call_with(
         }
     };
     let output = outputs.join("\n");
-    runtime.push_tool_result(tool_call, output, tool_result_media(images), is_error)?;
+    runtime.push_tool_result_with_control(
+        tool_call,
+        output,
+        tool_result_media(images),
+        is_error,
+        control,
+    )?;
     Ok(())
 }
 
