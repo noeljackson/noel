@@ -26,6 +26,14 @@ use noel_tui::{OscColorTarget, Rgb, TerminalColors, TerminalReply};
 /// answer in order, so the DA1 reply marks the end of the color replies,
 /// including for terminals that ignore the color queries.
 pub(crate) const TERMINAL_COLOR_QUERY: &str = concat!(
+    // First, because the batch ends as soon as every colour has answered
+    // (no DA1 needed): anything asked after the colours would not be read.
+    // Does the terminal draw the Kitty graphics protocol (real images that
+    // scroll as text)? The spec's query with a payload ("Querying support
+    // for the protocol", id 31): a terminal with the protocol answers `OK`,
+    // one without prints nothing. Not the newer `e=` feature query:
+    // Ghostty 1.4 rejects that one.
+    "\x1b_Gi=31,s=1,v=1,a=q,t=d,f=24;AAAA\x1b\\",
     "\x1b]10;?\x07\x1b]11;?\x07",
     "\x1b]4;0;?\x07\x1b]4;1;?\x07\x1b]4;2;?\x07\x1b]4;3;?\x07",
     "\x1b]4;4;?\x07\x1b]4;5;?\x07\x1b]4;6;?\x07\x1b]4;7;?\x07",
@@ -39,13 +47,17 @@ pub(crate) const TERMINAL_COLOR_QUERY: &str = concat!(
 /// this only matters for terminals that answer neither.
 const TIMEOUT: Duration = Duration::from_millis(100);
 
-/// The colors a terminal reported, and a key typed while the query ran.
+/// The colors a terminal reported, a key typed while the query ran, and
+/// whether it draws the Kitty graphics protocol.
 pub(crate) struct Report {
     /// None when nothing usable arrived, so the caller keeps its defaults.
     pub(crate) colors: Option<TerminalColors>,
     /// A key of one byte read while no reply was coming, for the event
     /// loop to handle as the key press it is.
     pub(crate) key: Option<char>,
+    /// The terminal answered the graphics protocol's query: it draws real
+    /// images (`image_preview`).
+    pub(crate) images: bool,
 }
 
 /// A terminal color query in flight: the replies reported so far, the
@@ -59,6 +71,7 @@ struct ColorQuery {
     /// The bytes read since the escape of the reply being collected.
     partial: Vec<u8>,
     key: Option<char>,
+    images: bool,
     done: bool,
 }
 
@@ -71,6 +84,7 @@ pub(crate) fn query() -> Report {
         return Report {
             colors: None,
             key: None,
+            images: false,
         };
     }
     let mut query = ColorQuery {
@@ -79,6 +93,7 @@ pub(crate) fn query() -> Report {
         palette: [None; 16],
         partial: Vec::new(),
         key: None,
+        images: false,
         done: false,
     };
     let started = Instant::now();
@@ -92,6 +107,7 @@ pub(crate) fn query() -> Report {
     Report {
         colors: query.colors(),
         key: query.key,
+        images: query.images,
     }
 }
 
@@ -112,6 +128,13 @@ impl ColorQuery {
                 let chunk = String::from_utf8_lossy(&self.partial[..end]).into_owned();
                 self.partial.clear();
                 match noel_tui::parse_terminal_reply(&chunk) {
+                    TerminalReply::Graphics { id: 31, ok: true, .. } => {
+                        // The query with a payload was answered `OK`: the
+                        // terminal draws the protocol's images.
+                        self.images = true;
+                    }
+                    // Another graphics reply, or an error: not the answer.
+                    TerminalReply::Graphics { .. } => {}
                     TerminalReply::DeviceAttributes => self.done = true,
                     TerminalReply::Color(target, color) => self.record(target, color),
                     TerminalReply::Other => {}
@@ -232,6 +255,23 @@ fn stdin_waiting() -> usize {
 /// semicolons, `c`). Once past the head that names its target, the reply
 /// is read to its terminator whatever its text.
 fn reply_coming(bytes: &[u8]) -> bool {
+    // A Kitty graphics reply is an APC, `<ESC>_G...<ESC>\\`: its control
+    // data is keys and values (`i=31,e=T,...`) and its message `OK` or an
+    // error, so past `_G` every printable byte may be part of it. The
+    // `ST` terminator ends it (`ESC \\`), and the escape alone is still
+    // the terminator coming in, as for an OSC reply.
+    if let Some(rest) = bytes.strip_prefix(b"\x1b_G") {
+        // The control data and the message are printable, a space included
+        // (an error's text has them); the first other byte must be the
+        // terminator coming in.
+        return match rest.iter().position(|byte| !byte.is_ascii_graphic() && *byte != b' ') {
+            None => true,
+            Some(end) => matches!(&rest[end..], [0x1b] | [0x1b, b'\\']),
+        };
+    }
+    if matches!(bytes, [] | [0x1b] | [0x1b, b'_']) {
+        return true;
+    }
     if let Some(rest) = bytes.strip_prefix(b"\x1b[") {
         return match rest.strip_prefix(b"?") {
             None => rest.is_empty(),
@@ -282,6 +322,10 @@ fn reply_end(bytes: &[u8]) -> Option<usize> {
     let rest = &bytes[esc..];
     let bel = rest.iter().position(|byte| *byte == 0x07);
     let st = rest.windows(2).position(|window| window == [0x1b, b'\\']);
+    // A Kitty graphics reply is an APC: `<ESC>_G...<ESC>\\`.
+    if rest.starts_with(&[0x1b, b'_']) {
+        return st.map(|end| esc + end + 2);
+    }
     let osc_end = match (bel, st) {
         (Some(bel), Some(st)) => Some(esc + bel.min(st) + 1),
         (Some(bel), None) => Some(esc + bel + 1),
@@ -321,8 +365,92 @@ mod tests {
             palette: [None; 16],
             partial: Vec::new(),
             key: None,
+            images: false,
             done: false,
         }
+    }
+
+    /// The batch asks whether the terminal draws the Kitty graphics
+    /// protocol, by the spec's query with a payload (id 31), before the
+    /// DA1 that ends the batch. Not the `e=` feature query: Ghostty 1.4
+    /// rejects it.
+    #[test]
+    fn the_batch_queries_images() {
+        let batch = TERMINAL_COLOR_QUERY.as_bytes();
+        let query_at = batch
+            .windows(33)
+            .position(|window| window == b"\x1b_Gi=31,s=1,v=1,a=q,t=d,f=24;AAAA")
+            .expect("the graphics query is in the batch");
+        let da1_at = batch
+            .windows(3)
+            .position(|window| window == b"\x1b[c")
+            .expect("DA1 is in the batch");
+        let first_colour = batch.windows(5).position(|window| window == b"\x1b]10;").expect("a colour query");
+        assert!(query_at < first_colour, "the graphics query precedes the colours");
+        assert!(query_at < da1_at, "and DA1");
+        assert!(batch.ends_with(b"\x1b[c"), "DA1 ends the batch");
+        assert!(!batch.windows(3).any(|window| window == b"e=T"), "no feature query");
+    }
+
+    /// The bytes a Ghostty 1.4 sent for the batch, byte by byte: the
+    /// graphics `OK` right before the DA1, both read, no key taken.
+    #[test]
+    fn a_ghostty_reply_is_read_in_full() {
+        let mut source = Terminal(
+            b"\x1b_Gi=31;OK\x1b\\\x1b]10;rgb:ffff/ffff/ffff\x07\x1b]11;rgb:2828/2c2c/3434\x07\x1b]4;0;rgb:1d1d/1f1f/2121\x07\x1b]4;1;rgb:cccc/6666/6666\x07\x1b]4;2;rgb:b5b5/bdbd/6868\x07\x1b]4;3;rgb:f0f0/c6c6/7474\x07\x1b]4;4;rgb:8181/a2a2/bebe\x07\x1b]4;5;rgb:b2b2/9494/bbbb\x07\x1b]4;6;rgb:8a8a/bebe/b7b7\x07\x1b]4;7;rgb:c5c5/c8c8/c6c6\x07\x1b]4;8;rgb:6666/6666/6666\x07\x1b]4;9;rgb:d5d5/4e4e/5353\x07\x1b]4;10;rgb:b9b9/caca/4a4a\x07\x1b]4;11;rgb:e7e7/c5c5/4747\x07\x1b]4;12;rgb:7a7a/a6a6/dada\x07\x1b]4;13;rgb:c3c3/9797/d8d8\x07\x1b]4;14;rgb:7070/c0c0/b1b1\x07\x1b]4;15;rgb:eaea/eaea/eaea\x07\x1b[?62;22;52c"
+                .to_vec(),
+        );
+        let mut query = query();
+        query.collect(&mut source);
+        assert!(query.done, "DA1 ends the batch");
+        assert!(query.images, "Ghostty answered OK: it draws images");
+        assert!(query.key.is_none(), "no key was taken for a reply");
+        // Every colour answered, which ends the batch; the DA1 that
+        // follows the colours is not read (no reply is, once done).
+        assert_eq!(source.0, b"\x1b[?62;22;52c", "only the DA1 is left: {:?}", source.0);
+        let colors = query.colors().expect("colors");
+        assert_eq!(colors.foreground, Some(Rgb::new(0xff, 0xff, 0xff)));
+        assert!(colors.palette.is_some(), "the palette, whole");
+    }
+
+    /// A terminal without the protocol prints nothing for the graphics
+    /// query: the batch still ends on DA1, and images stay off.
+    #[test]
+    fn without_the_protocol_the_batch_still_ends() {
+        let mut source = Terminal(b"\x1b]10;rgb:ffff/ffff/ffff\x07\x1b[?1;2c".to_vec());
+        let mut query = query();
+        query.collect(&mut source);
+        assert!(query.done);
+        assert!(!query.images);
+    }
+
+    /// A feature query's answer (the keys the terminal supports) is not
+    /// mistaken for the protocol's `OK`, nor is an error.
+    #[test]
+    fn only_ok_to_the_payload_query_counts() {
+        for reply in ["\x1b_Gi=32,e=T,C=1,U=1;OK\x1b\\", "\x1b_Gi=31;EINVAL: nope\x1b\\"] {
+            // One colour short of the batch's end, then DA1 ends it.
+            let mut source = Terminal(
+                format!("{reply}\x1b]10;rgb:ffff/ffff/ffff\x07\x1b[?1;2c").into_bytes(),
+            );
+            let mut query = query();
+            query.collect(&mut source);
+            assert!(query.done, "{reply:?}");
+            assert!(!query.images, "{reply:?} is not the answer");
+            assert!(source.0.is_empty(), "{reply:?}: every byte read");
+        }
+    }
+
+    /// The reply is read only while it is coming: a key typed after it is
+    /// left for the event loop, as before the graphics query.
+    #[test]
+    fn a_key_after_the_replies_is_not_taken() {
+        let mut source = Terminal(b"\x1b_Gi=31;OK\x1b\\\x1b[?1;2cq".to_vec());
+        let mut query = query();
+        query.collect(&mut source);
+        assert!(query.done);
+        assert!(query.images);
+        assert_eq!(source.0, b"q", "the key is left where crossterm reads it");
     }
 
     /// The colors a full batch reports, and nothing of it is left over.

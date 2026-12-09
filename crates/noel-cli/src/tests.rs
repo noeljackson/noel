@@ -147,6 +147,7 @@ fn html_comments_are_not_shown() {
 fn assistant_markdown_renders_styled_spans_but_plain_logical_lines() {
     let entry = TuiEntry {
         kind: TuiEntryKind::Assistant,
+        image: None,
         text: "run `cargo build` then **commit**\nsee [docs](https://example.org)".to_string(),
     };
     let palette = ThemePalette::default();
@@ -179,6 +180,7 @@ fn assistant_markdown_renders_styled_spans_but_plain_logical_lines() {
         &PreviewState::default(),
         EntryScrollback::default(),
         "",
+        ImageMode::Mosaic,
     );
     let anchor_starts: Vec<TranscriptPosition> = rows.iter().map(|row| row.start).collect();
     restyle_rows_with_markdown(
@@ -237,6 +239,7 @@ fn ordered_lists_display_sequential_numbers() {
     // first marker.
     let entry = TuiEntry {
         kind: TuiEntryKind::Assistant,
+        image: None,
         text: "intro:\n1. first\n1. second\n3. third skipped number\n\nplain\n\n5. five\n6. six"
             .to_string(),
     };
@@ -259,6 +262,7 @@ fn ordered_lists_display_sequential_numbers() {
         &PreviewState::default(),
         EntryScrollback::default(),
         "",
+        ImageMode::Mosaic,
     );
     restyle_rows_with_markdown(
         &mut rows,
@@ -2461,10 +2465,12 @@ fn thinking_visibility_can_be_toggled_without_losing_entries() {
     let entries = vec![
         TuiEntry {
             kind: TuiEntryKind::Thinking,
+            image: None,
             text: "summary".into(),
         },
         TuiEntry {
             kind: TuiEntryKind::Assistant,
+            image: None,
             text: "answer".into(),
         },
     ];
@@ -2490,10 +2496,12 @@ fn thinking_is_dimmed_and_separate_from_answer() {
         &[
             TuiEntry {
                 kind: TuiEntryKind::Thinking,
+                image: None,
                 text: "summary".into(),
             },
             TuiEntry {
                 kind: TuiEntryKind::Assistant,
+                image: None,
                 text: "answer".into(),
             },
         ],
@@ -2510,6 +2518,7 @@ fn thinking_is_dimmed_and_separate_from_answer() {
     assert!(render_entry_lines(
         &[TuiEntry {
             kind: TuiEntryKind::Thinking,
+            image: None,
             text: String::new()
         }],
         &ThemePalette::default(),
@@ -2529,6 +2538,7 @@ fn transcript_lines_drop_trailing_entry_spacer_for_viewport() {
     let mut lines = render_entry_lines(
         &[TuiEntry {
             kind: TuiEntryKind::Assistant,
+            image: None,
             text: "done".to_string(),
         }],
         &ThemePalette::default(),
@@ -2632,6 +2642,7 @@ fn scrollback_watermarks_survive_rewrap_and_appending_to_a_partial_line() {
             &PreviewState::default(),
             app.transcript_scrollback.entries[entry],
             "",
+            ImageMode::Mosaic,
         );
         assert_eq!(
             pending
@@ -2729,14 +2740,17 @@ fn transcript_render_keeps_latest_entry_after_wrapped_history() {
     let entries = vec![
         TuiEntry {
             kind: TuiEntryKind::Assistant,
+            image: None,
             text: "stream".repeat(120),
         },
         TuiEntry {
             kind: TuiEntryKind::User,
+            image: None,
             text: "draft while streaming".to_string(),
         },
         TuiEntry {
             kind: TuiEntryKind::Assistant,
+            image: None,
             text: "[faux/echo] draft while streaming".to_string(),
         },
     ];
@@ -3961,6 +3975,7 @@ fn numstat_parses_text_and_binary_entries() {
 fn thinking_previews_wrap_and_switch_between_streaming_tail_and_finished_head() {
     let entry = TuiEntry {
         kind: TuiEntryKind::Thinking,
+        image: None,
         text: "first thought\nsecond thought\nthird thought\nlast thought".into(),
     };
     let palette = ThemePalette::default();
@@ -4035,6 +4050,7 @@ fn collapsed_blocks_never_exceed_three_rows_even_on_narrow_screens() {
                 "thought 界e\u{301}👩‍💻\t".repeat(100)
             },
             kind,
+            image: None,
         };
         for width in [1, 2, 4, 8, 20, 80] {
             let rows = preview_entry(&entry, 0, width, &palette, &PreviewState::default());
@@ -4063,6 +4079,7 @@ fn compact_command_header_keeps_line_count_and_full_command_is_expandable() {
     );
     let entry = TuiEntry {
         kind: TuiEntryKind::Tool,
+        image: None,
         text: format!("completed bash\n$ {command}\nfirst\nsecond\nthird\nfinal result"),
     };
     let palette = ThemePalette::default();
@@ -4104,6 +4121,7 @@ fn compact_command_header_keeps_line_count_and_full_command_is_expandable() {
             complete: false,
         },
         "",
+        ImageMode::Mosaic,
     );
     assert_eq!(line_text(&pending[0].line), "  … final result");
 }
@@ -4112,6 +4130,7 @@ fn compact_command_header_keeps_line_count_and_full_command_is_expandable() {
 fn short_tool_results_stay_visible_without_an_expansion_count() {
     let entry = TuiEntry {
         kind: TuiEntryKind::Tool,
+        image: None,
         text: "completed todo\n\none\ntwo".into(),
     };
     let rows = preview_entry(
@@ -4152,6 +4171,7 @@ fn tool_label_styles_are_segmented_and_previews_keep_final_output_line() {
     let palette = ThemePalette::default();
     let entry = TuiEntry {
         kind: TuiEntryKind::Tool,
+        image: None,
         text: "completed read\nsrc/main.rs\nfirst\nsecond\nthird\nfourth\nfifth".into(),
     };
     let lines = render_entry_lines(std::slice::from_ref(&entry), &palette, "");
@@ -4931,4 +4951,113 @@ fn slash_list_fuzzy_matches_and_completes_arguments() {
     assert!(slash_completion_entries(&config, "/theme k")
         .iter()
         .any(|entry| entry.command == "/theme kimi"));
+}
+
+/// An entry with an image shows the image's rows, as text, under its own;
+/// in pixels mode they are the protocol's placeholders, in mosaic mode
+/// half-blocks. Either way they are synthetic: a selection over them
+/// resolves to no source text.
+#[test]
+fn an_image_entry_shows_its_rows_as_text_in_both_modes() {
+    use image::GenericImage as _;
+    let mut image = image::DynamicImage::new_rgba8(4, 4);
+    for (x, y) in [(0, 0), (3, 3)] {
+        image.put_pixel(x, y, image::Rgba([255, 0, 0, 255]));
+    }
+    let mut png = Vec::new();
+    image
+        .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
+        .expect("png");
+    let shared = crate::image_preview::SharedImage::new(&png).expect("decodes");
+    let entry = TuiEntry {
+        kind: TuiEntryKind::Tool,
+        text: "completed read\nread a.png".to_owned(),
+        image: Some(shared.clone()),
+    };
+    let palette = ThemePalette::default();
+
+    for (mode, is_placeholder) in [(ImageMode::Pixels, true), (ImageMode::Mosaic, false)] {
+        let rows = crate::preview_entry_with_images(
+            &entry,
+            0,
+            80,
+            &palette,
+            &PreviewState::default(),
+            mode,
+        );
+        let text_rows = rows.iter().filter(|line| !line.spans.is_empty()).count();
+        assert!(
+            text_rows >= 3,
+            "{mode:?}: the tool's rows and the image's: {rows:?}"
+        );
+        let image_lines: Vec<_> = rows
+            .iter()
+            .filter(|line| {
+                line.spans
+                    .iter()
+                    .any(|span| !span.content.chars().all(char::is_whitespace))
+            })
+            .collect();
+        let last = image_lines.last().expect("the image's last row");
+        let first_char = last.spans[0].content.chars().next().expect("a char");
+        if is_placeholder {
+            assert_eq!(first_char, '\u{10EEEE}', "{mode:?}: a placeholder");
+            assert_eq!(
+                last.spans[0].style.fg,
+                Some(crate::image_preview::id_colour(shared.id)),
+                "the id is the colour"
+            );
+        } else {
+            assert_eq!(first_char, '▀', "{mode:?}: a half-block");
+        }
+    }
+    // Off: no rows for the image.
+    let rows = crate::preview_entry_with_images(
+        &entry,
+        0,
+        80,
+        &palette,
+        &PreviewState::default(),
+        ImageMode::Off,
+    );
+    assert!(rows.iter().all(|line| !line
+        .spans
+        .iter()
+        .any(|span| span.content.contains('\u{10EEEE}') || span.content.contains('▀'))));
+}
+
+/// An image is transmitted once, in pixels mode, and never in another.
+#[test]
+fn an_image_is_transmitted_once_in_pixels_mode() {
+    let image = image::DynamicImage::new_rgba8(2, 2);
+    let mut png = Vec::new();
+    image
+        .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
+        .expect("png");
+    let shared = crate::image_preview::SharedImage::new(&png).expect("decodes");
+    let id = shared.id;
+    let mut app = TuiApp::default();
+    app.entries.push(TuiEntry {
+        kind: TuiEntryKind::System,
+        text: String::new(),
+        image: Some(shared.clone()),
+    });
+    app.images = ImageMode::Mosaic;
+    assert!(
+        app.transmit_images().is_empty(),
+        "the mosaic needs no protocol"
+    );
+    app.images = ImageMode::Pixels;
+    let first = app.transmit_images();
+    let text = String::from_utf8(first.clone()).expect("ASCII");
+    assert!(text.contains(&format!("i={id},")), "{text:?}");
+    assert!(text.contains("U=1"), "a virtual placement: {text:?}");
+    assert!(app.transmit_images().is_empty(), "transmitted once");
+    // A second entry with the same image sends nothing more.
+    app.entries.push(TuiEntry {
+        kind: TuiEntryKind::System,
+        text: String::new(),
+        image: Some(shared.clone()),
+    });
+    assert!(app.transmit_images().is_empty());
 }

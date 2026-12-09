@@ -49,6 +49,15 @@ pub enum TerminalReply {
     Color(OscColorTarget, Option<Rgb>),
     DeviceAttributes,
     Other,
+
+    /// A reply to the Kitty graphics protocol's feature query (an APC
+    /// sequence, `<ESC>_Gi=<id>,<keys>;OK<ESC>\`): the id it names and the
+    /// keys the terminal echoed, each one it supports with its value.
+    Graphics {
+        id: u32,
+        keys: Vec<(String, String)>,
+        ok: bool,
+    },
 }
 
 fn hex_channel(channel: &str) -> Option<u8> {
@@ -91,12 +100,38 @@ fn parse_osc_color_value(raw: &str) -> Option<Rgb> {
     Some(Rgb::new(hex_channel(r)?, hex_channel(g)?, hex_channel(b)?))
 }
 
+/// A Kitty graphics reply: `<ESC>_G<control>;<message><ESC>\\`, the control
+/// holding `i=<id>` and the keys the terminal supports, the message `OK` or
+/// an error.
+pub fn parse_graphics_reply(data: &str) -> Option<TerminalReply> {
+    let rest = data.strip_prefix("\x1b_G")?.strip_suffix("\x1b\\")?;
+    let (control, message) = rest.split_once(';')?;
+    let mut id = None;
+    let mut keys = Vec::new();
+    for pair in control.split(',') {
+        let (key, value) = pair.split_once('=')?;
+        if key == "i" {
+            id = Some(value.parse().ok()?);
+        } else {
+            keys.push((key.to_owned(), value.to_owned()));
+        }
+    }
+    Some(TerminalReply::Graphics {
+        id: id?,
+        keys,
+        ok: message == "OK",
+    })
+}
+
 /// Classify one escape-sequence reply from a terminal color query.
 ///
 /// Recognizes the replies upstream's `TERMINAL_COLOR_QUERY` produces:
 /// OSC 10/11/4 color replies (BEL- or ST-terminated), and the DA1 reply
 /// (`CSI ? ... c`). Anything else is [`TerminalReply::Other`].
 pub fn parse_terminal_reply(data: &str) -> TerminalReply {
+    if let Some(graphics) = parse_graphics_reply(data) {
+        return graphics;
+    }
     let device_attributes = data.starts_with("\x1b[?") && data.ends_with('c');
     if device_attributes
         && data[3..data.len() - 1]

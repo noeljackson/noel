@@ -25,6 +25,7 @@ mod clipboard;
 mod color_query;
 mod diagnostics;
 mod image_command;
+mod image_preview;
 mod markdown;
 mod mcp_commands;
 mod media;

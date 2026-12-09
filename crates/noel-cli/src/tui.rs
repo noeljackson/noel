@@ -41,10 +41,28 @@ pub(crate) enum TuiEntryKind {
     Error,
 }
 
+/// How the TUI shows an image (`image_preview`). The default is the
+/// mosaic, which every terminal shows; the query at open may find pixels.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) enum ImageMode {
+    /// The Kitty graphics protocol with Unicode placeholders: real pixels,
+    /// which scroll as the cells that hold them do.
+    Pixels,
+    #[default]
+    /// A mosaic of half-blocks: every terminal, no protocol.
+    Mosaic,
+    /// Not drawn at all (`images.blockImages`).
+    Off,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct TuiEntry {
     pub(crate) kind: TuiEntryKind,
     pub(crate) text: String,
+    /// An image the entry shows, decoded, drawn under its text as a mosaic
+    /// of half-blocks (`image_preview`): a tool result's image, or one a
+    /// user attached. `None` for an entry without one.
+    pub(crate) image: Option<crate::image_preview::SharedImage>,
 }
 
 /// A listed model's thinking levels, lowest first, and the level selecting
@@ -485,6 +503,15 @@ pub(crate) struct TuiApp {
     pub(crate) transcript_view: RefCell<TranscriptView>,
     pub(crate) input: String,
     pub(crate) input_media: Vec<MediaInput>,
+    /// How images are drawn: real pixels through the Kitty graphics protocol
+    /// (the terminal answered that it transmits them with Unicode
+    /// placeholders), or the mosaic of half-blocks every terminal shows.
+    /// Decided once, by the query at open.
+    pub(crate) images: ImageMode,
+    /// The protocol images already transmitted to the terminal, by id. An
+    /// image is sent once, before the first frame that shows its
+    /// placeholders (`transmit_images`).
+    pub(crate) transmitted_images: std::collections::BTreeSet<u32>,
     pub(crate) input_cursor: usize,
     pub(crate) quit_armed_since: Option<Instant>,
     pub(crate) editor_state: EditorState,
@@ -542,6 +569,39 @@ pub(crate) enum Overlay {
 }
 
 impl TuiApp {
+    /// The bytes to write before the next frame: every image in `entries`
+    /// not yet transmitted, in pixels mode (the mosaic needs no protocol).
+    /// An image is transmitted at most once; the terminal keeps it until
+    /// the process exits, and the placeholders that show it are text.
+    pub(crate) fn transmit_images(&mut self) -> Vec<u8> {
+        if self.images != ImageMode::Pixels {
+            return Vec::new();
+        }
+        // What to send is taken before the loop, which mutates the set.
+        let pending: Vec<(u32, Vec<u8>, u16, u16)> = self
+            .entries
+            .iter()
+            .filter_map(|entry| entry.image.as_ref())
+            .filter(|image| !self.transmitted_images.contains(&image.id))
+            .map(|image| {
+                (
+                    image.id,
+                    image.png.clone(),
+                    crate::image_preview::fit_columns(&image.image),
+                    crate::image_preview::fit_rows(&image.image),
+                )
+            })
+            .collect();
+        let mut out = Vec::new();
+        for (id, png, columns, rows) in pending {
+            self.transmitted_images.insert(id);
+            out.extend_from_slice(&crate::image_preview::kitty_transmit(
+                &png, id, columns, rows,
+            ));
+        }
+        out
+    }
+
     pub(crate) fn multiline(&self) -> Option<&Vec<String>> {
         match &self.overlay {
             Overlay::Multiline(lines) => Some(lines),
@@ -657,8 +717,19 @@ pub(crate) struct DiffDetail {
 
 impl TuiApp {
     pub(crate) fn push(&mut self, kind: TuiEntryKind, text: impl Into<String>) {
+        self.push_with_image(kind, text, None);
+    }
+
+    /// [`Self::push`], with an image the entry shows. A row with an image
+    /// is shown though its text be empty: the image is what it says.
+    pub(crate) fn push_with_image(
+        &mut self,
+        kind: TuiEntryKind,
+        text: impl Into<String>,
+        image: Option<crate::image_preview::SharedImage>,
+    ) {
         let text = text.into();
-        if !text.trim().is_empty() {
+        if !text.trim().is_empty() || image.is_some() {
             // Expansion is for inspecting existing output, not an opt-in to
             // dump every tool result from subsequent prompts onto the screen.
             if kind == TuiEntryKind::User {
@@ -667,7 +738,11 @@ impl TuiApp {
             self.transcript_view
                 .get_mut()
                 .invalidate(self.entries.len());
-            self.entries.push(TuiEntry { kind, text });
+            self.entries.push(TuiEntry {
+                kind,
+                text,
+                image,
+            });
         }
     }
 
@@ -944,6 +1019,7 @@ impl TuiApp {
         self.entries.push(TuiEntry {
             kind,
             text: text.into(),
+            image: None,
         });
         let index = self.entries.len() - 1;
         self.live_entry_index = Some(index);
@@ -1156,6 +1232,7 @@ pub(crate) fn collapsed_tool_rows(
     preview
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn pending_entry_rows(
     entry: &TuiEntry,
     index: usize,
@@ -1164,15 +1241,20 @@ pub(crate) fn pending_entry_rows(
     state: &PreviewState,
     progress: EntryScrollback,
     thinking_level: &str,
+    images: ImageMode,
 ) -> Vec<TranscriptRow> {
     if progress.complete {
         return Vec::new();
     }
     let mut logical = render_entry_lines(std::slice::from_ref(entry), palette, thinking_level);
-    if logical.is_empty() {
+    // An entry that is only an image has no logical text: it is shown for
+    // its image, which is added below.
+    if logical.is_empty() && entry.image.is_none() {
         return Vec::new();
     }
-    logical.pop(); // spacer is added after preview selection
+    if !logical.is_empty() {
+        logical.pop(); // spacer is added after preview selection
+    }
     let mut rows = Vec::new();
     for (line_index, line) in logical.iter().cloned().enumerate() {
         let mut wrapped = wrap_positioned_line(line, line_index, width);
@@ -1240,6 +1322,29 @@ pub(crate) fn pending_entry_rows(
                 synthetic: true,
             });
         }
+    }
+    // An image the entry shows: its rows, as text, after the entry's own
+    // (`image_preview`). Synthetic, and anchored past the logical text, so
+    // a selection never resolves into one and a copy never yields its cells.
+    if let Some(image) = &entry.image {
+        // Past every position the entry's text can have scrolled to (its
+        // last is the end of its logical text), so the archived-prefix trim
+        // below never takes an image row for scrolled-past text, and a
+        // selection anchored in the text never resolves into one.
+        let past = TranscriptPosition {
+            line: logical.len() + 1,
+            byte: 0,
+        };
+        rows.extend(
+            crate::image_preview::image_rows(&image.image, image.id, images, width as u16)
+                .into_iter()
+                .map(|line| TranscriptRow {
+                    line,
+                    start: past,
+                    end: past,
+                    synthetic: true,
+                }),
+        );
     }
     rows.push(TranscriptRow {
         line: Line::from(""),
@@ -1340,6 +1445,7 @@ pub(crate) fn transcript_overflow(
             &state,
             progress,
             app.thinking_level.as_str(),
+            app.images,
         );
         height += rows.len();
         if !rows.is_empty() {
@@ -1451,6 +1557,17 @@ where
         })?;
     }
     terminal.draw(|frame| draw_tui(frame, app, config))?;
+    // The images this frame shows, transmitted now that their placeholders
+    // are on screen: the terminal keeps each one, and the placeholders are
+    // text that scrolls with the transcript. The backend wraps stdout, and
+    // the draw above has flushed, so this lands after the frame.
+    let transmit = app.transmit_images();
+    if !transmit.is_empty() {
+        use std::io::Write as _;
+        let mut out = std::io::stdout();
+        out.write_all(&transmit)?;
+        out.flush()?;
+    }
     Ok(())
 }
 
@@ -1547,6 +1664,18 @@ pub(crate) fn preview_entry(
     palette: &ThemePalette,
     state: &PreviewState,
 ) -> Vec<Line<'static>> {
+    preview_entry_with_images(entry, index, width, palette, state, ImageMode::Mosaic)
+}
+
+#[cfg(test)]
+pub(crate) fn preview_entry_with_images(
+    entry: &TuiEntry,
+    index: usize,
+    width: usize,
+    palette: &ThemePalette,
+    state: &PreviewState,
+    images: ImageMode,
+) -> Vec<Line<'static>> {
     pending_entry_rows(
         entry,
         index,
@@ -1555,6 +1684,7 @@ pub(crate) fn preview_entry(
         state,
         EntryScrollback::default(),
         "",
+        images,
     )
     .into_iter()
     .map(|row| row.line)
@@ -1571,6 +1701,30 @@ pub(crate) fn visible_transcript_with_previews(
     state: PreviewState,
     thinking_level: &str,
 ) -> VisibleTranscript {
+    visible_transcript_with_images(
+        entries,
+        width,
+        height,
+        hide_thinking,
+        palette,
+        state,
+        thinking_level,
+        ImageMode::Mosaic,
+    )
+}
+
+#[cfg(test)]
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn visible_transcript_with_images(
+    entries: &[TuiEntry],
+    width: usize,
+    height: u16,
+    hide_thinking: bool,
+    palette: &ThemePalette,
+    state: PreviewState,
+    thinking_level: &str,
+    images: ImageMode,
+) -> VisibleTranscript {
     visible_pending_transcript(
         entries,
         width,
@@ -1580,6 +1734,7 @@ pub(crate) fn visible_transcript_with_previews(
         state,
         &[],
         thinking_level,
+        images,
     )
 }
 
@@ -1593,6 +1748,7 @@ pub(crate) fn visible_pending_transcript(
     state: PreviewState,
     archived: &[EntryScrollback],
     thinking_level: &str,
+    images: ImageMode,
 ) -> VisibleTranscript {
     let width = width.max(1);
     let target_height = height.saturating_add(TRANSCRIPT_RENDER_OVERSCAN_ROWS) as usize;
@@ -1617,6 +1773,7 @@ pub(crate) fn visible_pending_transcript(
             &state,
             progress,
             thinking_level,
+            images,
         )
         .into_iter()
         .map(|row| row.line)
@@ -2071,6 +2228,7 @@ pub(crate) fn draw_transcript(
 ) {
     if app.owned_screen {
         let mut view = app.transcript_view.borrow_mut();
+        view.mirror(&app.thinking_level, app.images);
         view.sync(
             &app.entries,
             area,
@@ -2109,6 +2267,7 @@ pub(crate) fn draw_transcript(
         transcript_preview_state(app),
         &app.transcript_scrollback.entries,
         app.thinking_level.as_str(),
+        app.images,
     );
     if visible.lines.is_empty() {
         return;
@@ -2147,6 +2306,9 @@ pub(crate) fn render_entry_lines(
                     .add_modifier(Modifier::BOLD),
                 Style::default().fg(palette.error),
             ),
+            // An entry that is only an image says it with the image: no
+            // bullet, no empty line of text above it.
+            TuiEntryKind::System if entry.text.trim().is_empty() && entry.image.is_some() => {}
             TuiEntryKind::System => push_marked_lines(
                 &mut lines,
                 "",
