@@ -1077,6 +1077,10 @@ impl Remote {
         // query at open, then regenerate the palette when the reply
         // lands (or keep the defaults when nothing reports).
         self.color_query = crate::color_query::ColorQuery::start();
+        // `images.blockImages` is the user's answer before the terminal's.
+        if crate::images_blocked(config) {
+            app.images = crate::tui::ImageMode::Off;
+        }
         self.refresh_chrome(app, config);
         crate::redraw_tui(terminal, app, config)?;
         loop {
@@ -1092,10 +1096,21 @@ impl Remote {
                     changed = true;
                 }
                 _ = tick.tick() => {
-                    if let Some(colors) = self.color_query.as_mut().and_then(|query| query.poll())
-                        && self.apply_terminal_colors(app, config, colors)
+                    if let Some((colors, images)) =
+                        self.color_query.as_mut().and_then(|query| query.poll_with_graphics())
                     {
+                        app.images = if crate::images_blocked(config) {
+                            crate::tui::ImageMode::Off
+                        } else if images {
+                            crate::tui::ImageMode::Pixels
+                        } else {
+                            crate::tui::ImageMode::Mosaic
+                        };
+                        let recolored = self.apply_terminal_colors(app, config, colors);
+                        // The answer is in: no more to read, and the first
+                        // frame with it draws the images the way it said.
                         self.color_query = None;
+                        changed = recolored || images;
                     }
                     while event::poll(Duration::ZERO)? {
                         changed = true;
@@ -2451,6 +2466,35 @@ fn blocks(message: &Value, kind: &str) -> String {
     }
 }
 
+/// The bytes of an image content block (`{type: "image", data, mimeType}`),
+/// decoded, or `None` for anything else or an undecodable base64 body.
+fn image_block_bytes(block: &Value) -> Option<(Vec<u8>, String)> {
+    if block["type"] != "image" {
+        return None;
+    }
+    use base64::Engine as _;
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(block["data"].as_str()?)
+        .ok()?;
+    let mime = block["mimeType"].as_str().unwrap_or_default().to_owned();
+    Some((bytes, mime))
+}
+
+/// Adds one row per image of a message's content, each showing it.
+fn add_image_rows(rows: &mut Vec<Row>, entry: &Value, source: Source) {
+    for block in entry["content"].as_array().into_iter().flatten() {
+        if let Some((bytes, mime)) = image_block_bytes(block) {
+            add_with_image(
+                rows,
+                TuiEntryKind::System,
+                String::new(),
+                source,
+                Some((&bytes, &mime)),
+            );
+        }
+    }
+}
+
 // ─── the transcript ─────────────────────────────────────────────────────────
 
 /// Where a row of the transcript comes from.
@@ -2474,12 +2518,54 @@ struct Row {
     kind: TuiEntryKind,
     text: String,
     source: Source,
+    /// The row's image, decoded, if it has one (`TuiEntry::image`).
+    image: Option<crate::image_preview::SharedImage>,
 }
 
 /// Adds a row, unless its text is empty: the TUI shows no empty entry.
 fn add(rows: &mut Vec<Row>, kind: TuiEntryKind, text: String, source: Source) {
     if !text.trim().is_empty() {
-        rows.push(Row { kind, text, source });
+        rows.push(Row {
+            kind,
+            text,
+            source,
+            image: None,
+        });
+    }
+}
+
+/// Adds a row that shows an image, with its text; the image is decoded
+/// here, once, so drawing it is a copy of cells and not a decode a frame.
+/// An image that does not decode is not shown, and its text says so.
+fn add_with_image(
+    rows: &mut Vec<Row>,
+    kind: TuiEntryKind,
+    text: String,
+    source: Source,
+    image: Option<(&[u8], &str)>,
+) {
+    let image =
+        image.and_then(
+            |(bytes, mime)| match crate::image_preview::SharedImage::new(bytes) {
+                Ok(image) => Some(image),
+                Err(error) => {
+                    rows.push(Row {
+                        kind: TuiEntryKind::System,
+                        text: format!("image ({mime}) not shown: {error}"),
+                        source,
+                        image: None,
+                    });
+                    None
+                }
+            },
+        );
+    if !text.trim().is_empty() || image.is_some() {
+        rows.push(Row {
+            kind,
+            text,
+            source,
+            image,
+        });
     }
 }
 
@@ -2559,22 +2645,7 @@ fn entry_rows(entries: &[Value], index: usize) -> Vec<Row> {
                 blocks(entry, "text"),
                 Source::Entry,
             );
-            for image in entry["content"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .filter(|block| block["type"] == "image")
-            {
-                add(
-                    &mut rows,
-                    TuiEntryKind::System,
-                    format!(
-                        "image: -\t{}\tunknown-size\tterminal display fallback: attached to provider message",
-                        image["mimeType"].as_str().unwrap_or_default()
-                    ),
-                    Source::Entry,
-                );
-            }
+            add_image_rows(&mut rows, entry, Source::Entry);
         }
         "toolResult" => {
             let name = entry["toolName"]
@@ -2596,6 +2667,8 @@ fn entry_rows(entries: &[Value], index: usize) -> Vec<Row> {
                 ),
                 Source::Entry,
             );
+            // A `read` of an image: the image itself, under its result.
+            add_image_rows(&mut rows, entry, Source::Entry);
         }
         _ => add(
             &mut rows,
@@ -2843,6 +2916,7 @@ fn show(app: &mut TuiApp, index: usize, shown: &Row, row: &Row) {
     app.entries[index] = TuiEntry {
         kind: row.kind.clone(),
         text: row.text.clone(),
+        image: row.image.clone(),
     };
     app.transcript_view.get_mut().replaced(index);
     if let Some(progress) = app.transcript_scrollback.entries.get_mut(index) {

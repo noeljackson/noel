@@ -95,6 +95,8 @@ pub(super) struct TranscriptView {
     // The session's thinking level, mirrored from TuiApp for the entry
     // layouts' marker color.
     pub(super) thinking_level: String,
+    // How images are drawn, mirrored from TuiApp (`TuiApp::images`).
+    pub(super) images: crate::tui::ImageMode,
 }
 
 impl TranscriptView {
@@ -206,6 +208,20 @@ impl TranscriptView {
         *self = Self::default();
     }
 
+    /// Mirrors what the frame's layouts depend on from the app: the
+    /// thinking level of the markers, and how images are drawn. A change
+    /// relayouts.
+    pub(super) fn mirror(&mut self, thinking_level: &str, images: crate::tui::ImageMode) {
+        if self.thinking_level != thinking_level || self.images != images {
+            self.thinking_level = thinking_level.to_owned();
+            self.images = images;
+            self.dirty = true;
+            for layout in self.layouts.iter_mut() {
+                *layout = None;
+            }
+        }
+    }
+
     pub(super) fn sync(
         &mut self,
         entries: &[TuiEntry],
@@ -306,6 +322,7 @@ impl TranscriptView {
                         &effective_previews,
                         EntryScrollback::default(),
                         self.thinking_level.as_str(),
+                        self.images,
                     )
                 },
             });
@@ -743,6 +760,7 @@ mod tests {
         view.sync(
             &[TuiEntry {
                 kind: TuiEntryKind::Assistant,
+                image: None,
                 text: text.into(),
             }],
             Rect::new(0, 0, width, 20),
@@ -795,6 +813,7 @@ mod tests {
             view.sync(
                 &[TuiEntry {
                     kind: TuiEntryKind::Assistant,
+                    image: None,
                     text: text.into(),
                 }],
                 Rect::new(0, 0, width, 20),
@@ -821,10 +840,12 @@ mod tests {
             TuiEntry {
                 kind: TuiEntryKind::Assistant,
                 text: "one\n\nthree".into(),
+                image: None,
             },
             TuiEntry {
                 kind: TuiEntryKind::Assistant,
                 text: "four".into(),
+                image: None,
             },
         ];
         let mut view = TranscriptView::default();
@@ -848,6 +869,7 @@ mod tests {
     fn collapsed_selection_copies_only_the_visible_preview_and_clears_on_expansion() {
         let entries = vec![TuiEntry {
             kind: TuiEntryKind::Tool,
+            image: None,
             text:
                 "completed read\nfile.rs\nfirst-secret\nsecond-secret\nthird-secret\nvisible-tail"
                     .into(),
@@ -885,6 +907,7 @@ mod tests {
     fn selecting_mutable_folded_preview_never_copies_a_replaced_tail() {
         let entries = vec![TuiEntry {
             kind: TuiEntryKind::Tool,
+            image: None,
             text: "completed read\nfile.rs\none\ntwo\nthree\ntail".into(),
         }];
         let mut view = TranscriptView::default();
