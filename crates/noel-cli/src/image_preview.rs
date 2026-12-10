@@ -249,15 +249,36 @@ pub(crate) fn image_rows(
     else {
         return Vec::new();
     };
+    // Centered in the row: as far from the left edge as from the right,
+    // one more space on the right when the difference is odd, and the row
+    // filled to its width so nothing shows to the right of the image. The
+    // margins are ordinary spaces, outside the grid, so a placeholder's
+    // row and column still count from the image's first cell.
+    let free = width.saturating_sub(cell_width);
+    let (left, right) = (free / 2, free - free / 2);
+    let margin = |line: Line<'static>| {
+        if free == 0 {
+            return line;
+        }
+        let mut spans = Vec::with_capacity(line.spans.len() + 2);
+        if left > 0 {
+            spans.push(Span::raw(" ".repeat(usize::from(left))));
+        }
+        spans.extend(line.spans);
+        if right > 0 {
+            spans.push(Span::raw(" ".repeat(usize::from(right))));
+        }
+        Line::from(spans)
+    };
     match mode {
         ImageMode::Pixels => kitty_placeholder_rows(id, cell_width, cell_height)
             .into_iter()
             .map(|row| {
-                Line::from(
+                margin(Line::from(
                     row.into_iter()
                         .map(|(text, color)| Span::styled(text, Style::default().fg(color)))
                         .collect::<Vec<_>>(),
-                )
+                ))
             })
             .collect(),
         ImageMode::Mosaic => {
@@ -274,13 +295,13 @@ pub(crate) fn image_rows(
             cells
                 .chunks(cell_width as usize)
                 .map(|row| {
-                    Line::from(
+                    margin(Line::from(
                         row.iter()
                             .map(|(symbol, fg, bg)| {
                                 Span::styled(symbol.clone(), Style::default().fg(*fg).bg(*bg))
                             })
                             .collect::<Vec<_>>(),
-                    )
+                    ))
                 })
                 .collect()
         }
@@ -535,6 +556,83 @@ mod tests {
     /// The spec's 2x2 placeholder for image 42, printed with `38;5;42`:
     /// U+10EEEE, the column diacritic, the row diacritic (spec: "U+305 is
     /// 0 and U+30D is 1").
+    /// An image is centered in the width it is given: as much space on
+    /// its left as on its right (one more on the right when the difference
+    /// is odd), in both renderings, and the margin is spaces, so the grid
+    /// of placeholders still starts at its own first cell.
+    #[test]
+    fn image_rows_are_centered() {
+        // A 1x2 image (two pixels tall, one wide): one cell, one row.
+        let mut image = DynamicImage::new_rgba8(1, 2);
+        image.put_pixel(0, 0, image::Rgba([255, 0, 0, 255]));
+        image.put_pixel(0, 1, image::Rgba([0, 0, 255, 255]));
+        for mode in [ImageMode::Pixels, ImageMode::Mosaic] {
+            for width in [1u16, 2, 3, 4, 11, 80] {
+                let rows = image_rows(&image, 7, mode, width);
+                assert_eq!(rows.len(), 1, "{mode:?} w={width}: one cell tall");
+                let line = &rows[0];
+                assert_eq!(
+                    line.width() as u16,
+                    width,
+                    "{mode:?} w={width}: the row fills the width"
+                );
+                let all: String = line
+                    .spans
+                    .iter()
+                    .map(|span| span.content.as_ref())
+                    .collect();
+                let leading = all.chars().take_while(|c| *c == ' ').count();
+                let trailing = all.chars().rev().take_while(|c| *c == ' ').count();
+                assert_eq!(
+                    leading,
+                    usize::from((width - 1) / 2),
+                    "{mode:?} w={width}: the left margin"
+                );
+                assert_eq!(
+                    leading + 1 + trailing,
+                    usize::from(width),
+                    "{mode:?} w={width}: image and margins fill the row (spans: {:?}, width {})",
+                    line.spans
+                        .iter()
+                        .map(|s| s.content.clone())
+                        .collect::<Vec<_>>(),
+                    line.width()
+                );
+                let cell = line
+                    .spans
+                    .iter()
+                    .find(|span| !span.content.chars().all(|c| c == ' '))
+                    .expect("the image's cell");
+                if let ImageMode::Pixels = mode {
+                    // The grid still starts at the image's own (0, 0).
+                    assert!(
+                        cell.content.starts_with(&kitty_placeholder(7, 0, 0).0),
+                        "{mode:?} w={width}: {:?}",
+                        cell.content
+                    );
+                } else {
+                    assert_eq!(cell.content, "\u{2580}", "{mode:?} w={width}");
+                }
+            }
+        }
+        // Wider than one cell: the whole image sits between its margins.
+        let image = DynamicImage::new_rgba8(40, 20);
+        let rows = image_rows(&image, 9, ImageMode::Pixels, 80);
+        let line = &rows[0];
+        let text: String = line
+            .spans
+            .iter()
+            .map(|span| span.content.as_ref())
+            .collect();
+        let image_at = text.find('\u{10EEEE}').expect("the image");
+        let last_image = text.rfind('\u{0305}').expect("its last diacritic");
+        assert_eq!(image_at, (80 - 40) / 2, "the left margin");
+        assert!(
+            last_image >= image_at + 40 * 2,
+            "40 columns of placeholders, unbroken by the margin"
+        );
+    }
+
     #[test]
     fn placeholder_cells_match_the_spec_example() {
         // The spec prints this 2x2 for image 42 (its diacritics: U+305 = 0,

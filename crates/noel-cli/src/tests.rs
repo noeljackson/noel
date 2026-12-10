@@ -4999,11 +4999,21 @@ fn an_image_entry_shows_its_rows_as_text_in_both_modes() {
             })
             .collect();
         let last = image_lines.last().expect("the image's last row");
-        let first_char = last.spans[0].content.chars().next().expect("a char");
+        let shown: String = last
+            .spans
+            .iter()
+            .map(|span| span.content.as_ref())
+            .collect();
+        let first_char = shown.trim_start().chars().next().expect("a char");
+        let cell = last
+            .spans
+            .iter()
+            .find(|span| !span.content.trim().is_empty())
+            .expect("the image's cell");
         if is_placeholder {
             assert_eq!(first_char, '\u{10EEEE}', "{mode:?}: a placeholder");
             assert_eq!(
-                last.spans[0].style.fg,
+                cell.style.fg,
                 Some(crate::image_preview::id_colour(shared.id)),
                 "the id is the colour"
             );

@@ -3258,15 +3258,26 @@ mod tests {
         );
         let first = rendered
             .iter()
-            .find(|line| !line.spans.is_empty())
+            .find(|line| {
+                line.spans
+                    .iter()
+                    .any(|span| !span.content.trim().is_empty())
+            })
             .expect("the image's rows");
         assert!(
             !first.spans.iter().any(|span| span.content.contains('●')),
             "no bullet on an image-only entry: {rendered:?}"
         );
-        assert!(
-            first.spans[0].content.contains('▀'),
-            "the image is the first thing shown"
+        // The image after its centering margin: nothing else is on the row.
+        let shown: String = first
+            .spans
+            .iter()
+            .map(|span| span.content.as_ref())
+            .collect();
+        assert_eq!(
+            shown.trim(),
+            "\u{2580}",
+            "the image is the first thing shown: {shown:?}"
         );
         assert_eq!(
             app.entries[at - 1].kind,
