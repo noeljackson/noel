@@ -128,7 +128,9 @@ impl ColorQuery {
                 let chunk = String::from_utf8_lossy(&self.partial[..end]).into_owned();
                 self.partial.clear();
                 match noel_tui::parse_terminal_reply(&chunk) {
-                    TerminalReply::Graphics { id: 31, ok: true, .. } => {
+                    TerminalReply::Graphics {
+                        id: 31, ok: true, ..
+                    } => {
                         // The query with a payload was answered `OK`: the
                         // terminal draws the protocol's images.
                         self.images = true;
@@ -264,7 +266,10 @@ fn reply_coming(bytes: &[u8]) -> bool {
         // The control data and the message are printable, a space included
         // (an error's text has them); the first other byte must be the
         // terminator coming in.
-        return match rest.iter().position(|byte| !byte.is_ascii_graphic() && *byte != b' ') {
+        return match rest
+            .iter()
+            .position(|byte| !byte.is_ascii_graphic() && *byte != b' ')
+        {
             None => true,
             Some(end) => matches!(&rest[end..], [0x1b] | [0x1b, b'\\']),
         };
@@ -385,11 +390,20 @@ mod tests {
             .windows(3)
             .position(|window| window == b"\x1b[c")
             .expect("DA1 is in the batch");
-        let first_colour = batch.windows(5).position(|window| window == b"\x1b]10;").expect("a colour query");
-        assert!(query_at < first_colour, "the graphics query precedes the colours");
+        let first_colour = batch
+            .windows(5)
+            .position(|window| window == b"\x1b]10;")
+            .expect("a colour query");
+        assert!(
+            query_at < first_colour,
+            "the graphics query precedes the colours"
+        );
         assert!(query_at < da1_at, "and DA1");
         assert!(batch.ends_with(b"\x1b[c"), "DA1 ends the batch");
-        assert!(!batch.windows(3).any(|window| window == b"e=T"), "no feature query");
+        assert!(
+            !batch.windows(3).any(|window| window == b"e=T"),
+            "no feature query"
+        );
     }
 
     /// The bytes a Ghostty 1.4 sent for the batch, byte by byte: the
@@ -407,7 +421,11 @@ mod tests {
         assert!(query.key.is_none(), "no key was taken for a reply");
         // Every colour answered, which ends the batch; the DA1 that
         // follows the colours is not read (no reply is, once done).
-        assert_eq!(source.0, b"\x1b[?62;22;52c", "only the DA1 is left: {:?}", source.0);
+        assert_eq!(
+            source.0, b"\x1b[?62;22;52c",
+            "only the DA1 is left: {:?}",
+            source.0
+        );
         let colors = query.colors().expect("colors");
         assert_eq!(colors.foreground, Some(Rgb::new(0xff, 0xff, 0xff)));
         assert!(colors.palette.is_some(), "the palette, whole");
@@ -428,11 +446,13 @@ mod tests {
     /// mistaken for the protocol's `OK`, nor is an error.
     #[test]
     fn only_ok_to_the_payload_query_counts() {
-        for reply in ["\x1b_Gi=32,e=T,C=1,U=1;OK\x1b\\", "\x1b_Gi=31;EINVAL: nope\x1b\\"] {
+        for reply in [
+            "\x1b_Gi=32,e=T,C=1,U=1;OK\x1b\\",
+            "\x1b_Gi=31;EINVAL: nope\x1b\\",
+        ] {
             // One colour short of the batch's end, then DA1 ends it.
-            let mut source = Terminal(
-                format!("{reply}\x1b]10;rgb:ffff/ffff/ffff\x07\x1b[?1;2c").into_bytes(),
-            );
+            let mut source =
+                Terminal(format!("{reply}\x1b]10;rgb:ffff/ffff/ffff\x07\x1b[?1;2c").into_bytes());
             let mut query = query();
             query.collect(&mut source);
             assert!(query.done, "{reply:?}");

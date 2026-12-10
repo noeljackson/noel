@@ -168,15 +168,17 @@ pub(crate) fn id_colour(id: u32) -> Color {
     Color::Rgb(r, g, b)
 }
 
-/// A placeholder cell: U+10EEEE, the diacritics of its column and then its
-/// row, and the image `id` as the foreground colour, its low byte in the
+/// A placeholder cell: U+10EEEE, the diacritics of its row and then its
+/// column, and the image `id` as the foreground colour, its low byte in the
 /// red channel (the spec's id 42 prints as `38;5;42`). An id above 24 bits
 /// carries its most significant byte as a third diacritic. The terminal
 /// fits the image to the rectangle of its placeholders, aspect preserved.
-pub(crate) fn kitty_placeholder(id: u32, column: u8, row: u8) -> (String, Color) {
+pub(crate) fn kitty_placeholder(id: u32, row: u8, column: u8) -> (String, Color) {
+    // Row first, then column: in the spec's 2x2 the first diacritic is
+    // what changes down the terminal's rows, the second across its columns.
     let mut text = String::from('\u{10EEEE}');
-    text.push(DIACRITICS[usize::from(column)]);
     text.push(DIACRITICS[usize::from(row)]);
+    text.push(DIACRITICS[usize::from(column)]);
     let [msb, _, _, _] = id.to_be_bytes();
     if msb != 0 {
         text.push(DIACRITICS[usize::from(msb)]);
@@ -193,7 +195,7 @@ pub(crate) fn kitty_placeholder_rows(
     (0..rows.min(u8::MAX as u16))
         .map(|row| {
             (0..columns.min(u8::MAX as u16))
-                .map(|column| kitty_placeholder(id, column as u8, row as u8))
+                .map(|column| kitty_placeholder(id, row as u8, column as u8))
                 .collect()
         })
         .collect()
@@ -535,16 +537,42 @@ mod tests {
     /// 0 and U+30D is 1").
     #[test]
     fn placeholder_cells_match_the_spec_example() {
+        // The spec prints this 2x2 for image 42 (its diacritics: U+305 = 0,
+        // U+30D = 1), and labels the cells (row, column):
+        //   line 1:  U+305 U+305   U+305 U+30D     -> (0,0) (0,1)
+        //   line 2:  U+30D U+305   U+30D U+30D     -> (1,0) (1,1)
+        // The first diacritic is the row (it changes down the lines), the
+        // second the column (it changes across).
         let (c00, fg) = kitty_placeholder(42, 0, 0);
         assert_eq!(c00, "\u{10EEEE}\u{0305}\u{0305}");
         assert_eq!(fg, Color::Rgb(0, 0, 42), "the id is the foreground colour");
-        assert_eq!(kitty_placeholder(42, 1, 0).0, "\u{10EEEE}\u{030D}\u{0305}");
-        assert_eq!(kitty_placeholder(42, 0, 1).0, "\u{10EEEE}\u{0305}\u{030D}");
-        assert_eq!(kitty_placeholder(42, 1, 1).0, "\u{10EEEE}\u{030D}\u{030D}");
-        // A 2x2 grid is two rows of two cells, in that order.
+        assert_eq!(
+            kitty_placeholder(42, 0, 1).0,
+            "\u{10EEEE}\u{0305}\u{030D}",
+            "(row 0, column 1)"
+        );
+        assert_eq!(
+            kitty_placeholder(42, 1, 0).0,
+            "\u{10EEEE}\u{030D}\u{0305}",
+            "(row 1, column 0)"
+        );
+        assert_eq!(
+            kitty_placeholder(42, 1, 1).0,
+            "\u{10EEEE}\u{030D}\u{030D}",
+            "(row 1, column 1)"
+        );
+        // A 2x2 grid is two lines of two cells, in that order.
         let rows = kitty_placeholder_rows(42, 2, 2);
         assert_eq!(rows.len(), 2);
         assert_eq!(rows[0].len(), 2);
+        assert_eq!(
+            rows[0][1].0, "\u{10EEEE}\u{0305}\u{030D}",
+            "line 0, column 1"
+        );
+        assert_eq!(
+            rows[1][0].0, "\u{10EEEE}\u{030D}\u{0305}",
+            "line 1, column 0"
+        );
         assert_eq!(rows[1][1].0, "\u{10EEEE}\u{030D}\u{030D}");
         // The spec's second example: id 33554474 = 42 + (2 << 24) adds the
         // diacritic of 2 (U+30E) as a third character, the colour still 42.

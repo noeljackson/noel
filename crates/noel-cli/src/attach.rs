@@ -3215,9 +3215,7 @@ mod tests {
     fn a_restored_tool_result_keeps_its_image() {
         let mut app = TuiApp::default();
         let mut transcript = Transcript::default();
-        let view = |entries: Value, inbox: Value| {
-            json!({"entries": entries, "docs": {"pi.live": {}, "pi.inbox": inbox}})
-        };
+        let view = |entries: Value, inbox: Value| json!({"entries": entries, "docs": {"pi.live": {}, "pi.inbox": inbox}});
         let png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==";
         let entries = json!([
             {"id": 1, "kind": "pi.user", "model": [{"role": "user", "content": [{"type": "text", "text": "/read a.png"}]}]},
@@ -3232,10 +3230,21 @@ mod tests {
             .filter(|(_, entry)| entry.image.is_some())
             .map(|(index, _)| index)
             .collect();
-        assert_eq!(images.len(), 1, "the image is one entry: {:?}", app.entries.iter().map(|e| (e.kind.clone(), e.text.clone())).collect::<Vec<_>>());
+        assert_eq!(
+            images.len(),
+            1,
+            "the image is one entry: {:?}",
+            app.entries
+                .iter()
+                .map(|e| (e.kind.clone(), e.text.clone()))
+                .collect::<Vec<_>>()
+        );
         let at = images[0];
         assert_eq!(app.entries[at].kind, TuiEntryKind::System);
-        assert!(app.entries[at].text.is_empty(), "the image says it; no bullet text");
+        assert!(
+            app.entries[at].text.is_empty(),
+            "the image says it; no bullet text"
+        );
         // And it renders as the image alone: no bullet marker, no blank
         // line of text before the image's rows.
         let palette = noel_tui::ThemePalette::default();
@@ -3255,8 +3264,15 @@ mod tests {
             !first.spans.iter().any(|span| span.content.contains('●')),
             "no bullet on an image-only entry: {rendered:?}"
         );
-        assert!(first.spans[0].content.contains('▀'), "the image is the first thing shown");
-        assert_eq!(app.entries[at - 1].kind, TuiEntryKind::Tool, "after the tool's own entry");
+        assert!(
+            first.spans[0].content.contains('▀'),
+            "the image is the first thing shown"
+        );
+        assert_eq!(
+            app.entries[at - 1].kind,
+            TuiEntryKind::Tool,
+            "after the tool's own entry"
+        );
         assert!(app.entries[at - 1].text.contains("Read image file"));
     }
 

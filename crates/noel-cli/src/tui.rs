@@ -738,11 +738,7 @@ impl TuiApp {
             self.transcript_view
                 .get_mut()
                 .invalidate(self.entries.len());
-            self.entries.push(TuiEntry {
-                kind,
-                text,
-                image,
-            });
+            self.entries.push(TuiEntry { kind, text, image });
         }
     }
 
