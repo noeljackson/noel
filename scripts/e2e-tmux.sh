@@ -1221,6 +1221,7 @@ sleep 0.3
 "${repo_root}/scripts/e2e-transcript.sh"
 "${repo_root}/scripts/e2e-selection.sh"
 "${repo_root}/scripts/e2e-tool-output.sh"
+"${repo_root}/scripts/e2e-image.sh"
 "${repo_root}/scripts/e2e-queue.sh"
 "${repo_root}/scripts/e2e-models.sh"
 "${repo_root}/scripts/e2e-failover.sh"

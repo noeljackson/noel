@@ -514,6 +514,24 @@ is sent to every model behind the first four APIs. `images.blockImages` keeps
 `read` from returning images at all, and `images.autoResize` (on by default)
 scales an image down to at most 2000 pixels a side and 4.5 MB.
 
+### Images in the transcript
+
+The TUI draws an image that `read` returns, or that a prompt attaches, in the
+transcript under its entry, centred: it scrolls with the conversation and is
+there again when the session is reopened. How it is drawn is decided once, at
+open, by asking the terminal:
+
+- Kitty (0.28 or later) and Ghostty draw the image itself, through the Kitty
+  graphics protocol. It is sent once per session and shown by placeholder
+  cells, so it moves with the text when the transcript scrolls.
+- Every other terminal, and any terminal inside tmux, shows a mosaic of
+  half-block cells: two pixels a cell, the aspect ratio kept, never enlarged
+  past the image's own size.
+
+There is no setting for which of the two is used; the terminal's answer
+decides. `images.blockImages` turns both off. A video is not shown: no
+terminal draws frames.
+
 ## Web tools
 
 `web_search` returns numbered titles, URLs, and snippets; `web_fetch` retrieves
