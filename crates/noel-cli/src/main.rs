@@ -25,6 +25,7 @@ mod clipboard;
 mod color_query;
 mod diagnostics;
 mod image_command;
+mod image_preview;
 mod markdown;
 mod mcp_commands;
 mod media;
@@ -1326,7 +1327,9 @@ fn auto_open_resume_picker(cli: &Cli, runtime: &Runtime, config: &LoadedConfig) 
 /// capture when it owns the screen, bracketed paste and escape-code
 /// disambiguation. Restoration is claimed first, so a fatal signal during
 /// setup restores the terminal too.
-fn open_tui_terminal(owned_screen: bool) -> Result<(TerminalRestore, TuiTerminal, u16)> {
+fn open_tui_terminal(
+    owned_screen: bool,
+) -> Result<(TerminalRestore, TuiTerminal, u16, color_query::Report)> {
     let restore = TerminalRestore::claim(owned_screen);
     enable_raw_mode()?;
     if owned_screen {
@@ -1337,10 +1340,14 @@ fn open_tui_terminal(owned_screen: bool) -> Result<(TerminalRestore, TuiTerminal
         io::stdout(),
         PushKeyboardEnhancementFlags(KeyboardEnhancementFlags::DISAMBIGUATE_ESCAPE_CODES)
     );
+    // The theme's colors are the terminal's own: asked for here, with the
+    // terminal in its modes and before anything reads a key, so the replies
+    // are the only input while they are collected.
+    let report = color_query::query();
     let viewport_height = terminal_viewport_height();
     let mut terminal = new_tui_terminal(viewport_height, owned_screen)?;
     terminal.clear()?;
-    Ok((restore, terminal, viewport_height))
+    Ok((restore, terminal, viewport_height, report))
 }
 
 /// Suspends the TUI's terminal modes so an interactive flow can use the

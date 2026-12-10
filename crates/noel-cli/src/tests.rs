@@ -147,6 +147,7 @@ fn html_comments_are_not_shown() {
 fn assistant_markdown_renders_styled_spans_but_plain_logical_lines() {
     let entry = TuiEntry {
         kind: TuiEntryKind::Assistant,
+        image: None,
         text: "run `cargo build` then **commit**\nsee [docs](https://example.org)".to_string(),
     };
     let palette = ThemePalette::default();
@@ -179,6 +180,7 @@ fn assistant_markdown_renders_styled_spans_but_plain_logical_lines() {
         &PreviewState::default(),
         EntryScrollback::default(),
         "",
+        ImageMode::Mosaic,
     );
     let anchor_starts: Vec<TranscriptPosition> = rows.iter().map(|row| row.start).collect();
     restyle_rows_with_markdown(
@@ -237,6 +239,7 @@ fn ordered_lists_display_sequential_numbers() {
     // first marker.
     let entry = TuiEntry {
         kind: TuiEntryKind::Assistant,
+        image: None,
         text: "intro:\n1. first\n1. second\n3. third skipped number\n\nplain\n\n5. five\n6. six"
             .to_string(),
     };
@@ -259,6 +262,7 @@ fn ordered_lists_display_sequential_numbers() {
         &PreviewState::default(),
         EntryScrollback::default(),
         "",
+        ImageMode::Mosaic,
     );
     restyle_rows_with_markdown(
         &mut rows,
@@ -2461,10 +2465,12 @@ fn thinking_visibility_can_be_toggled_without_losing_entries() {
     let entries = vec![
         TuiEntry {
             kind: TuiEntryKind::Thinking,
+            image: None,
             text: "summary".into(),
         },
         TuiEntry {
             kind: TuiEntryKind::Assistant,
+            image: None,
             text: "answer".into(),
         },
     ];
@@ -2490,10 +2496,12 @@ fn thinking_is_dimmed_and_separate_from_answer() {
         &[
             TuiEntry {
                 kind: TuiEntryKind::Thinking,
+                image: None,
                 text: "summary".into(),
             },
             TuiEntry {
                 kind: TuiEntryKind::Assistant,
+                image: None,
                 text: "answer".into(),
             },
         ],
@@ -2510,6 +2518,7 @@ fn thinking_is_dimmed_and_separate_from_answer() {
     assert!(render_entry_lines(
         &[TuiEntry {
             kind: TuiEntryKind::Thinking,
+            image: None,
             text: String::new()
         }],
         &ThemePalette::default(),
@@ -2529,6 +2538,7 @@ fn transcript_lines_drop_trailing_entry_spacer_for_viewport() {
     let mut lines = render_entry_lines(
         &[TuiEntry {
             kind: TuiEntryKind::Assistant,
+            image: None,
             text: "done".to_string(),
         }],
         &ThemePalette::default(),
@@ -2632,6 +2642,7 @@ fn scrollback_watermarks_survive_rewrap_and_appending_to_a_partial_line() {
             &PreviewState::default(),
             app.transcript_scrollback.entries[entry],
             "",
+            ImageMode::Mosaic,
         );
         assert_eq!(
             pending
@@ -2729,14 +2740,17 @@ fn transcript_render_keeps_latest_entry_after_wrapped_history() {
     let entries = vec![
         TuiEntry {
             kind: TuiEntryKind::Assistant,
+            image: None,
             text: "stream".repeat(120),
         },
         TuiEntry {
             kind: TuiEntryKind::User,
+            image: None,
             text: "draft while streaming".to_string(),
         },
         TuiEntry {
             kind: TuiEntryKind::Assistant,
+            image: None,
             text: "[faux/echo] draft while streaming".to_string(),
         },
     ];
@@ -2903,7 +2917,7 @@ fn bracketed_paste_appends_to_input_and_exits_history_navigation() {
 
     app.paste_text(" pasted");
     assert_eq!(app.input, "old prompt pasted");
-    assert_eq!(input_area_height(&app, Rect::new(0, 0, 80, 20), 0), 1);
+    assert_eq!(input_area_height(&app, Rect::new(0, 0, 80, 20), 0), 3);
     app.history_next();
     assert_eq!(app.input, "old prompt pasted");
 }
@@ -2944,16 +2958,17 @@ fn single_line_input_renders_without_a_border() {
             set_tui_cursor(frame, frame.area(), &app);
         })
         .unwrap();
-    // A tinted strip with the prompt in it, and no border or corners.
+    // A tinted strip with the prompt in it, and no border or corners: one
+    // blank row of the strip above and below the text.
     assert_eq!(
         buffer_rows(terminal.backend().buffer()),
         [
-            "  > draft           ",
             "                    ",
+            "  > draft           ",
             "                    ",
         ]
     );
-    terminal.backend_mut().assert_cursor_position((9, 0));
+    terminal.backend_mut().assert_cursor_position((9, 1));
 }
 
 #[test]
@@ -2967,7 +2982,7 @@ fn typed_newlines_expand_input_area_and_pastes_show_numbered_markers() {
         }
     }
     assert_eq!(input_layout(&app, 76).rows.len(), 4);
-    assert_eq!(input_area_height(&app, Rect::new(0, 0, 80, 20), 0), 4);
+    assert_eq!(input_area_height(&app, Rect::new(0, 0, 80, 20), 0), 6);
     let layout = input_layout(&app, 76);
     let lines = render_input_lines(
         &app,
@@ -2984,7 +2999,7 @@ fn typed_newlines_expand_input_area_and_pastes_show_numbered_markers() {
     let mut pasted = TuiApp::default();
     pasted.paste_text("one\ntwo\nthree\nfour");
     assert_eq!(input_layout(&pasted, 76).rows.len(), 1);
-    assert_eq!(input_area_height(&pasted, Rect::new(0, 0, 80, 20), 0), 1);
+    assert_eq!(input_area_height(&pasted, Rect::new(0, 0, 80, 20), 0), 3);
     let lines = render_input_lines(
         &pasted,
         Rect::new(0, 0, 76, 1),
@@ -3007,11 +3022,26 @@ fn borderless_editor_wraps_and_grows_upward_then_shrinks_on_resize() {
     for (width, height, expected_rows, cursor) in [
         (
             12,
-            3,
-            vec!["  > abcdef  ", "    ghijkl  ", "    mnop    "],
-            (8, 8),
+            5,
+            vec![
+                "            ",
+                "  > abcdef  ",
+                "    ghijkl  ",
+                "    mnop    ",
+                "            ",
+            ],
+            (8, 7),
         ),
-        (24, 1, vec!["  > abcdefghijklmnop    "], (20, 8)),
+        (
+            24,
+            3,
+            vec![
+                "                        ",
+                "  > abcdefghijklmnop    ",
+                "                        ",
+            ],
+            (20, 7),
+        ),
     ] {
         assert_eq!(input_desired_height(&app, width), height);
         let mut terminal = Terminal::new(TestBackend::new(width, 10)).unwrap();
@@ -3020,8 +3050,7 @@ fn borderless_editor_wraps_and_grows_upward_then_shrinks_on_resize() {
             .unwrap();
         let rows = buffer_rows(terminal.backend().buffer());
         // The editor grows upward from the footer: `height` rows ending
-        // at row 9, so the slice starts two rows above the old bordered
-        // frame's start.
+        // just above it.
         assert_eq!(&rows[(9 - height) as usize..9], expected_rows.as_slice());
         assert!(!rows
             .iter()
@@ -3047,13 +3076,13 @@ fn borderless_editor_wraps_and_grows_upward_then_shrinks_on_resize() {
     assert_eq!(
         buffer_rows(terminal.backend().buffer()),
         [
+            "            ",
             "  > abc界   ",
             "    界界e\u{301}   ",
             "            ",
-            "            "
         ]
     );
-    terminal.backend_mut().assert_cursor_position((9, 1));
+    terminal.backend_mut().assert_cursor_position((9, 2));
 }
 
 #[test]
@@ -3088,7 +3117,12 @@ fn tall_drafts_are_bounded_and_scroll_to_the_cursor() {
             .collect::<Vec<_>>()
             .join("\n"),
     );
-    assert_eq!(input_desired_height(&app, 80), MAX_INPUT_ROWS as u16);
+    assert_eq!(
+        input_desired_height(&app, 80),
+        MAX_INPUT_ROWS as u16 + INPUT_PADDING_ROWS as u16
+    );
+    // A 6-row frame leaves 4 for the editor: both padding rows and two
+    // text rows.
     assert_eq!(input_area_height(&app, Rect::new(0, 0, 80, 6), 0), 4);
     let visible = |app: &TuiApp| {
         render_input_lines(
@@ -3118,7 +3152,7 @@ fn large_paste_markers_keep_full_text_and_allow_surrounding_edits() {
     app.paste_text(&paste);
     assert_eq!(app.input, format!("before {paste} after"));
     assert_eq!(app.display_input().0, "before [paste #1 +500 lines] after");
-    assert_eq!(input_desired_height(&app, 80), 1);
+    assert_eq!(input_desired_height(&app, 80), 3);
     app.insert_input_str("!");
     app.move_cursor_left();
     app.move_cursor_left();
@@ -3941,6 +3975,7 @@ fn numstat_parses_text_and_binary_entries() {
 fn thinking_previews_wrap_and_switch_between_streaming_tail_and_finished_head() {
     let entry = TuiEntry {
         kind: TuiEntryKind::Thinking,
+        image: None,
         text: "first thought\nsecond thought\nthird thought\nlast thought".into(),
     };
     let palette = ThemePalette::default();
@@ -4015,6 +4050,7 @@ fn collapsed_blocks_never_exceed_three_rows_even_on_narrow_screens() {
                 "thought 界e\u{301}👩‍💻\t".repeat(100)
             },
             kind,
+            image: None,
         };
         for width in [1, 2, 4, 8, 20, 80] {
             let rows = preview_entry(&entry, 0, width, &palette, &PreviewState::default());
@@ -4043,6 +4079,7 @@ fn compact_command_header_keeps_line_count_and_full_command_is_expandable() {
     );
     let entry = TuiEntry {
         kind: TuiEntryKind::Tool,
+        image: None,
         text: format!("completed bash\n$ {command}\nfirst\nsecond\nthird\nfinal result"),
     };
     let palette = ThemePalette::default();
@@ -4084,6 +4121,7 @@ fn compact_command_header_keeps_line_count_and_full_command_is_expandable() {
             complete: false,
         },
         "",
+        ImageMode::Mosaic,
     );
     assert_eq!(line_text(&pending[0].line), "  … final result");
 }
@@ -4092,6 +4130,7 @@ fn compact_command_header_keeps_line_count_and_full_command_is_expandable() {
 fn short_tool_results_stay_visible_without_an_expansion_count() {
     let entry = TuiEntry {
         kind: TuiEntryKind::Tool,
+        image: None,
         text: "completed todo\n\none\ntwo".into(),
     };
     let rows = preview_entry(
@@ -4132,6 +4171,7 @@ fn tool_label_styles_are_segmented_and_previews_keep_final_output_line() {
     let palette = ThemePalette::default();
     let entry = TuiEntry {
         kind: TuiEntryKind::Tool,
+        image: None,
         text: "completed read\nsrc/main.rs\nfirst\nsecond\nthird\nfourth\nfifth".into(),
     };
     let lines = render_entry_lines(std::slice::from_ref(&entry), &palette, "");
@@ -4256,27 +4296,34 @@ fn harness_frame_matches_todo_queue_and_borderless_prompt_example() {
         .draw(|frame| draw_tui(frame, &app, &config))
         .unwrap();
     let rows = buffer_rows(terminal.backend().buffer());
-    let expected = [
-        "─".repeat(80),
-        "  Todo".into(),
-        "  ● task 0".into(),
-        "  ○ task 1".into(),
-        "  ○ task 2".into(),
-        "  ○ task 3".into(),
-        "  ○ task 4".into(),
-        "  … +1 more (1 pending) · ctrl+t to expand".into(),
-        "─".repeat(80),
-        "  ↑ to edit · ctrl+s steers at the next boundary".into(),
-        "  >".into(),
-    ];
+    // The editor strip is three rows ending at the footer's top edge:
+    // its top padding row, the text row with the prompt, and its bottom
+    // padding row.
     assert_eq!(
-        rows[18..29]
+        rows[16..29]
             .iter()
             .map(|row| row.trim_end())
             .collect::<Vec<_>>(),
-        expected.iter().map(String::as_str).collect::<Vec<_>>()
+        [
+            "─".repeat(80),
+            "  Todo".into(),
+            "  ● task 0".into(),
+            "  ○ task 1".into(),
+            "  ○ task 2".into(),
+            "  ○ task 3".into(),
+            "  ○ task 4".into(),
+            "  … +1 more (1 pending) · ctrl+t to expand".into(),
+            "─".repeat(80),
+            "  ↑ to edit · ctrl+s steers at the next boundary".into(),
+            "".into(),
+            "  >".into(),
+            "".into(),
+        ]
+        .iter()
+        .map(String::as_str)
+        .collect::<Vec<_>>()
     );
-    terminal.backend_mut().assert_cursor_position((4, 28));
+    terminal.backend_mut().assert_cursor_position((4, 27));
     // The queue owns the shared separator, with no duplicate rule or
     // blank row between the hints and editor. Both sections can vanish.
     app.todos.clear();
@@ -4285,8 +4332,10 @@ fn harness_frame_matches_todo_queue_and_borderless_prompt_example() {
         .draw(|frame| draw_tui(frame, &app, &config))
         .unwrap();
     let rows = buffer_rows(terminal.backend().buffer());
-    assert!(rows[..28].iter().all(|row| row.trim().is_empty()));
-    assert!(rows[28].starts_with("  > "));
+    // Rows 27 and 28 are the editor's tinted padding rows; only the text
+    // rows above them must be empty.
+    assert!(rows[..27].iter().all(|row| row.trim().is_empty()));
+    assert!(rows[27].starts_with("  > "));
 }
 
 #[test]
@@ -4315,16 +4364,16 @@ fn a_short_frame_with_the_queue_hint_hides_todo_rows_it_cannot_show() {
         queued_messages: vec!["pending".into()],
         ..Default::default()
     };
-    // The editor strip is a single row (two shorter than the old bordered
-    // box), so two more todo rows fit at 14: the panel hides six, naming
-    // exactly what is hidden.
+    // The editor strip is three rows for a single line, the height of the
+    // old bordered box, so at 14 rows the panel hides seven, naming exactly
+    // what is hidden.
     let mut terminal = Terminal::new(TestBackend::new(72, 14)).unwrap();
     terminal
         .draw(|frame| draw_tui(frame, &app, &config))
         .unwrap();
     let text = buffer_rows(terminal.backend().buffer()).join("\n");
     assert!(text.contains("● active-task"));
-    assert!(text.contains("… +6 more (3 pending, 3 done) · ctrl+t to expand"));
+    assert!(text.contains("… +7 more (3 pending, 4 done) · ctrl+t to expand"));
     assert!(text.contains("↑ to edit · Enter or ctrl+enter sends now"));
 }
 
@@ -4412,20 +4461,22 @@ fn tiny_frames_and_multiline_drafts_never_place_cursor_on_the_edge() {
         })
         .unwrap();
     let rows = buffer_rows(terminal.backend().buffer());
-    assert!(rows[0].starts_with("  > first"));
-    assert!(rows[1].starts_with("    second"));
-    assert!(rows[2].starts_with("    third"));
-    terminal.backend_mut().assert_cursor_position((9, 2));
+    // The frame is exactly the strip: a padding row, the three text rows
+    // and the bottom padding row.
+    assert!(rows[1].starts_with("  > first"));
+    assert!(rows[2].starts_with("    second"));
+    assert!(rows[3].starts_with("    third"));
+    terminal.backend_mut().assert_cursor_position((9, 3));
     app.overlay = Overlay::Multiline(Vec::new());
     app.clear_input();
-    assert_eq!(input_desired_height(&app, 40), 2);
-    let mut terminal = Terminal::new(TestBackend::new(40, 4)).unwrap();
+    assert_eq!(input_desired_height(&app, 40), 4);
+    let mut terminal = Terminal::new(TestBackend::new(40, 5)).unwrap();
     terminal
         .draw(|frame| draw_input(frame, frame.area(), &app, &ThemePalette::default()))
         .unwrap();
     let rows = buffer_rows(terminal.backend().buffer());
-    assert!(rows[0].starts_with("  multi> "));
-    assert!(rows[1].contains("submit with . on its own line"));
+    assert!(rows[1].starts_with("  multi> "));
+    assert!(rows[2].contains("submit with . on its own line"));
 }
 
 #[test]
@@ -4900,4 +4951,123 @@ fn slash_list_fuzzy_matches_and_completes_arguments() {
     assert!(slash_completion_entries(&config, "/theme k")
         .iter()
         .any(|entry| entry.command == "/theme kimi"));
+}
+
+/// An entry with an image shows the image's rows, as text, under its own;
+/// in pixels mode they are the protocol's placeholders, in mosaic mode
+/// half-blocks. Either way they are synthetic: a selection over them
+/// resolves to no source text.
+#[test]
+fn an_image_entry_shows_its_rows_as_text_in_both_modes() {
+    use image::GenericImage as _;
+    let mut image = image::DynamicImage::new_rgba8(4, 4);
+    for (x, y) in [(0, 0), (3, 3)] {
+        image.put_pixel(x, y, image::Rgba([255, 0, 0, 255]));
+    }
+    let mut png = Vec::new();
+    image
+        .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
+        .expect("png");
+    let shared = crate::image_preview::SharedImage::new(&png).expect("decodes");
+    let entry = TuiEntry {
+        kind: TuiEntryKind::Tool,
+        text: "completed read\nread a.png".to_owned(),
+        image: Some(shared.clone()),
+    };
+    let palette = ThemePalette::default();
+
+    for (mode, is_placeholder) in [(ImageMode::Pixels, true), (ImageMode::Mosaic, false)] {
+        let rows = crate::preview_entry_with_images(
+            &entry,
+            0,
+            80,
+            &palette,
+            &PreviewState::default(),
+            mode,
+        );
+        let text_rows = rows.iter().filter(|line| !line.spans.is_empty()).count();
+        assert!(
+            text_rows >= 3,
+            "{mode:?}: the tool's rows and the image's: {rows:?}"
+        );
+        let image_lines: Vec<_> = rows
+            .iter()
+            .filter(|line| {
+                line.spans
+                    .iter()
+                    .any(|span| !span.content.chars().all(char::is_whitespace))
+            })
+            .collect();
+        let last = image_lines.last().expect("the image's last row");
+        let shown: String = last
+            .spans
+            .iter()
+            .map(|span| span.content.as_ref())
+            .collect();
+        let first_char = shown.trim_start().chars().next().expect("a char");
+        let cell = last
+            .spans
+            .iter()
+            .find(|span| !span.content.trim().is_empty())
+            .expect("the image's cell");
+        if is_placeholder {
+            assert_eq!(first_char, '\u{10EEEE}', "{mode:?}: a placeholder");
+            assert_eq!(
+                cell.style.fg,
+                Some(crate::image_preview::id_colour(shared.id)),
+                "the id is the colour"
+            );
+        } else {
+            assert_eq!(first_char, '▀', "{mode:?}: a half-block");
+        }
+    }
+    // Off: no rows for the image.
+    let rows = crate::preview_entry_with_images(
+        &entry,
+        0,
+        80,
+        &palette,
+        &PreviewState::default(),
+        ImageMode::Off,
+    );
+    assert!(rows.iter().all(|line| !line
+        .spans
+        .iter()
+        .any(|span| span.content.contains('\u{10EEEE}') || span.content.contains('▀'))));
+}
+
+/// An image is transmitted once, in pixels mode, and never in another.
+#[test]
+fn an_image_is_transmitted_once_in_pixels_mode() {
+    let image = image::DynamicImage::new_rgba8(2, 2);
+    let mut png = Vec::new();
+    image
+        .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
+        .expect("png");
+    let shared = crate::image_preview::SharedImage::new(&png).expect("decodes");
+    let id = shared.id;
+    let mut app = TuiApp::default();
+    app.entries.push(TuiEntry {
+        kind: TuiEntryKind::System,
+        text: String::new(),
+        image: Some(shared.clone()),
+    });
+    app.images = ImageMode::Mosaic;
+    assert!(
+        app.transmit_images().is_empty(),
+        "the mosaic needs no protocol"
+    );
+    app.images = ImageMode::Pixels;
+    let first = app.transmit_images();
+    let text = String::from_utf8(first.clone()).expect("ASCII");
+    assert!(text.contains(&format!("i={id},")), "{text:?}");
+    assert!(text.contains("U=1"), "a virtual placement: {text:?}");
+    assert!(app.transmit_images().is_empty(), "transmitted once");
+    // A second entry with the same image sends nothing more.
+    app.entries.push(TuiEntry {
+        kind: TuiEntryKind::System,
+        text: String::new(),
+        image: Some(shared.clone()),
+    });
+    assert!(app.transmit_images().is_empty());
 }

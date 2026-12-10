@@ -196,6 +196,31 @@ Rust also provides recent-turn `ctrl+o` thinking/tool-output previews,
 status-prioritized todos, segmented tool headers, and a visible editable queue.
 These are terminal-only UX additions; no browser or web UI runtime is introduced.
 
+### Images in the Transcript
+
+Rust draws an image that `read` returns, or that a prompt attaches, in the
+transcript under its entry, centred, so that it scrolls with the conversation
+and is restored when the session is reopened. Upstream's TUI shows a line of
+text for an image and does not draw it.
+
+The rendering is decided once at open by asking the terminal. Kitty (0.28 or
+later) and Ghostty get the image itself, through the Kitty graphics protocol
+with Unicode placeholders: the image is transmitted once per session and shown
+by placeholder cells, which are ordinary text and so move with the transcript.
+Every other terminal, and any terminal inside tmux, gets a mosaic of half-block
+cells: two pixels a cell, the aspect ratio kept, never enlarged past the
+image's own size. tmux swallows the protocol's reply, so it always gets the
+mosaic.
+
+The detection rides the startup colour query (`docs/parity.md`, the system
+theme), sent first in that batch because the batch ends once every colour has
+answered. It is the spec's query with a payload, not the newer `e=` feature
+query, which Ghostty 1.4 rejects.
+
+`images.blockImages` turns the drawing off, as it keeps `read` from returning
+images. A video is not shown: no terminal draws frames. Showing an image
+without sending it to the model is tracked in #243.
+
 ### Clipboard Drafts, Conversation Undo, and Session Usage
 
 Rust adds `ctrl+v` clipboard image drafts via bounded native clipboard helpers,

@@ -93,7 +93,8 @@ pub(crate) async fn run(
             }
         };
 
-    let (restore, mut terminal, mut viewport_height) = crate::open_tui_terminal(owned_screen)?;
+    let (restore, mut terminal, mut viewport_height, terminal_report) =
+        crate::open_tui_terminal(owned_screen)?;
     let mut app = TuiApp {
         owned_screen,
         status: "Ready".to_owned(),
@@ -121,6 +122,21 @@ pub(crate) async fn run(
     if let Err(error) = crate::terminal_theme(&config) {
         app.push(TuiEntryKind::Error, format!("{error}; using system theme"));
     }
+    // The terminal's own colors, asked for when it was taken: they color
+    // the system theme, as upstream's first frame renders grayscale and
+    // colors land once the reply is in. A key read while they were
+    // collected is handled as the first key of the loop.
+    apply_terminal_colors(&mut app, &config, terminal_report.colors);
+    // How images are drawn: not at all if the user blocked them, else real
+    // pixels where the terminal said it draws them, else the mosaic.
+    app.images = if crate::images_blocked(&config) {
+        crate::tui::ImageMode::Off
+    } else if terminal_report.images {
+        crate::tui::ImageMode::Pixels
+    } else {
+        crate::tui::ImageMode::Mosaic
+    };
+    let mut typed_during_query = terminal_report.key;
     let mut session = session.to_owned();
     let mut first = first;
     let mut early = early;
@@ -165,6 +181,9 @@ pub(crate) async fn run(
             );
         }
         remote.first(&mut app, first);
+        // Read while the terminal's colors were collected: the loop's
+        // first key, once.
+        remote.typed_during_query = typed_during_query.take();
         let ended = remote
             .drive(
                 &mut app,
@@ -703,9 +722,31 @@ struct Remote {
     generation: u64,
     /// The diff panel's files' diffs, by path, as the worker read them.
     diff_lines: std::collections::HashMap<String, Vec<String>>,
-    /// The terminal color query started when the TUI opened, whose
-    /// reply regenerates the system theme once.
-    color_query: Option<crate::color_query::ColorQuery>,
+    /// A key read while the terminal's colors were collected, before the
+    /// event loop read keys: handled as the loop's first key.
+    typed_during_query: Option<char>,
+}
+
+/// Record the terminal's reported colors: when the active theme is the
+/// system theme, regenerate its palette from them (upstream's first frame
+/// renders grayscale, then colors land).
+fn apply_terminal_colors(
+    app: &mut TuiApp,
+    config: &LoadedConfig,
+    colors: Option<noel_tui::TerminalColors>,
+) {
+    let Some(colors) = colors else {
+        return;
+    };
+    // The system theme's colors are this terminal's, not the worker's.
+    // The palette lives on the app and only the draw that resolves the
+    // theme to `system` uses it, so an explicit theme switch is never
+    // stomped by a late reply.
+    if config.settings.theme.as_deref().unwrap_or("system") == "system"
+        && let Some((palette, _)) = noel_tui::system_theme_palette(&colors, 1.0)
+    {
+        app.system_palette = Some(palette);
+    }
 }
 
 impl Remote {
@@ -729,7 +770,7 @@ impl Remote {
             waiting: None,
             switch_to: None,
             diff_lines: std::collections::HashMap::new(),
-            color_query: None,
+            typed_during_query: None,
             shell_row: None,
             generation: GENERATIONS.fetch_add(1, Ordering::Relaxed),
             pending: std::collections::BTreeSet::new(),
@@ -925,31 +966,6 @@ impl Remote {
 
     /// The footer and the panels: the queue from `pi.inbox`, the run and
     /// what it does from `pi.live`, the model from `pi.agent`.
-    /// Record the terminal's reported colors: when the active theme is
-    /// the system theme, regenerate its palette from them (upstream's
-    /// first frame renders grayscale, then colors land). Returns whether
-    /// the query is finished, colored or not.
-    fn apply_terminal_colors(
-        &mut self,
-        app: &mut TuiApp,
-        config: &LoadedConfig,
-        colors: Option<noel_tui::TerminalColors>,
-    ) -> bool {
-        let Some(colors) = colors else {
-            return true;
-        };
-        // The system theme's colors are this terminal's, not the
-        // worker's. The palette lives on the app and only the draw that
-        // resolves the theme to `system` uses it, so an explicit theme
-        // switch is never stomped by a late reply.
-        if config.settings.theme.as_deref().unwrap_or("system") == "system"
-            && let Some((palette, _)) = noel_tui::system_theme_palette(&colors, 1.0)
-        {
-            app.system_palette = Some(palette);
-        }
-        true
-    }
-
     fn refresh_chrome(&mut self, app: &mut TuiApp, config: &LoadedConfig) {
         app.show_hardware_cursor = config.settings.show_hardware_cursor.unwrap_or(true);
         // The session's thinking level colors the thinking entries'
@@ -1073,10 +1089,6 @@ impl Remote {
     ) -> Result<Option<String>> {
         let mut tick = tokio::time::interval(Duration::from_millis(STREAM_RENDER_INTERVAL_MS * 2));
         tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-        // The system theme's colors come from the terminal's own theme:
-        // query at open, then regenerate the palette when the reply
-        // lands (or keep the defaults when nothing reports).
-        self.color_query = crate::color_query::ColorQuery::start();
         self.refresh_chrome(app, config);
         crate::redraw_tui(terminal, app, config)?;
         loop {
@@ -1092,10 +1104,18 @@ impl Remote {
                     changed = true;
                 }
                 _ = tick.tick() => {
-                    if let Some(colors) = self.color_query.as_mut().and_then(|query| query.poll())
-                        && self.apply_terminal_colors(app, config, colors)
-                    {
-                        self.color_query = None;
+                    // A key read while the terminal's colors were collected,
+                    // handled now as the key press it was.
+                    if let Some(typed) = self.typed_during_query.take() {
+                        let key = KeyEvent::new(KeyCode::Char(typed), KeyModifiers::empty());
+                        match self.key(key, app, config).await {
+                            Action::None => {}
+                            Action::Quit => return Ok(None),
+                            Action::Clear => {
+                                self.clear(app);
+                                crate::clear_terminal_screen(terminal, app.owned_screen)?;
+                            }
+                        }
                     }
                     while event::poll(Duration::ZERO)? {
                         changed = true;
@@ -2451,6 +2471,35 @@ fn blocks(message: &Value, kind: &str) -> String {
     }
 }
 
+/// The bytes of an image content block (`{type: "image", data, mimeType}`),
+/// decoded, or `None` for anything else or an undecodable base64 body.
+fn image_block_bytes(block: &Value) -> Option<(Vec<u8>, String)> {
+    if block["type"] != "image" {
+        return None;
+    }
+    use base64::Engine as _;
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(block["data"].as_str()?)
+        .ok()?;
+    let mime = block["mimeType"].as_str().unwrap_or_default().to_owned();
+    Some((bytes, mime))
+}
+
+/// Adds one row per image of a message's content, each showing it.
+fn add_image_rows(rows: &mut Vec<Row>, entry: &Value, source: Source) {
+    for block in entry["content"].as_array().into_iter().flatten() {
+        if let Some((bytes, mime)) = image_block_bytes(block) {
+            add_with_image(
+                rows,
+                TuiEntryKind::System,
+                String::new(),
+                source,
+                Some((&bytes, &mime)),
+            );
+        }
+    }
+}
+
 // ─── the transcript ─────────────────────────────────────────────────────────
 
 /// Where a row of the transcript comes from.
@@ -2474,12 +2523,54 @@ struct Row {
     kind: TuiEntryKind,
     text: String,
     source: Source,
+    /// The row's image, decoded, if it has one (`TuiEntry::image`).
+    image: Option<crate::image_preview::SharedImage>,
 }
 
 /// Adds a row, unless its text is empty: the TUI shows no empty entry.
 fn add(rows: &mut Vec<Row>, kind: TuiEntryKind, text: String, source: Source) {
     if !text.trim().is_empty() {
-        rows.push(Row { kind, text, source });
+        rows.push(Row {
+            kind,
+            text,
+            source,
+            image: None,
+        });
+    }
+}
+
+/// Adds a row that shows an image, with its text; the image is decoded
+/// here, once, so drawing it is a copy of cells and not a decode a frame.
+/// An image that does not decode is not shown, and its text says so.
+fn add_with_image(
+    rows: &mut Vec<Row>,
+    kind: TuiEntryKind,
+    text: String,
+    source: Source,
+    image: Option<(&[u8], &str)>,
+) {
+    let image =
+        image.and_then(
+            |(bytes, mime)| match crate::image_preview::SharedImage::new(bytes) {
+                Ok(image) => Some(image),
+                Err(error) => {
+                    rows.push(Row {
+                        kind: TuiEntryKind::System,
+                        text: format!("image ({mime}) not shown: {error}"),
+                        source,
+                        image: None,
+                    });
+                    None
+                }
+            },
+        );
+    if !text.trim().is_empty() || image.is_some() {
+        rows.push(Row {
+            kind,
+            text,
+            source,
+            image,
+        });
     }
 }
 
@@ -2559,22 +2650,7 @@ fn entry_rows(entries: &[Value], index: usize) -> Vec<Row> {
                 blocks(entry, "text"),
                 Source::Entry,
             );
-            for image in entry["content"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .filter(|block| block["type"] == "image")
-            {
-                add(
-                    &mut rows,
-                    TuiEntryKind::System,
-                    format!(
-                        "image: -\t{}\tunknown-size\tterminal display fallback: attached to provider message",
-                        image["mimeType"].as_str().unwrap_or_default()
-                    ),
-                    Source::Entry,
-                );
-            }
+            add_image_rows(&mut rows, entry, Source::Entry);
         }
         "toolResult" => {
             let name = entry["toolName"]
@@ -2596,6 +2672,8 @@ fn entry_rows(entries: &[Value], index: usize) -> Vec<Row> {
                 ),
                 Source::Entry,
             );
+            // A `read` of an image: the image itself, under its result.
+            add_image_rows(&mut rows, entry, Source::Entry);
         }
         _ => add(
             &mut rows,
@@ -2789,7 +2867,7 @@ impl Transcript {
                     *index
                 }
                 None => {
-                    app.push(row.kind.clone(), row.text.clone());
+                    app.push_with_image(row.kind.clone(), row.text.clone(), row.image.clone());
                     app.entries.len() - 1
                 }
             };
@@ -2830,6 +2908,12 @@ impl Transcript {
 /// Changes the entry at `index`, shown as `shown`, to `row`.
 fn show(app: &mut TuiApp, index: usize, shown: &Row, row: &Row) {
     if shown.kind == row.kind {
+        // An image arriving on a row that had none is a change, though the
+        // text is the same.
+        if shown.image.is_none() && row.image.is_some() {
+            app.entries[index].image = row.image.clone();
+            app.transcript_view.get_mut().replaced(index);
+        }
         if shown.text == row.text {
             return;
         }
@@ -2843,6 +2927,7 @@ fn show(app: &mut TuiApp, index: usize, shown: &Row, row: &Row) {
     app.entries[index] = TuiEntry {
         kind: row.kind.clone(),
         text: row.text.clone(),
+        image: row.image.clone(),
     };
     app.transcript_view.get_mut().replaced(index);
     if let Some(progress) = app.transcript_scrollback.entries.get_mut(index) {
@@ -3099,6 +3184,7 @@ mod tests {
             })
         };
         let view = |entries: Value, inbox: Value| json!({"entries": entries, "docs": {"pi.live": {}, "pi.inbox": inbox}});
+
         // A run's entries, a queued row beside them, and a note after.
         let entries = json!([user(1, "hi")]);
         let inbox = json!({"items": [{"id": "q1", "mode": "followUp", "content": "queued"}]});
@@ -3118,6 +3204,87 @@ mod tests {
         );
         assert!(shown.contains(&(TuiEntryKind::User, "queued")));
         assert!(shown.contains(&(TuiEntryKind::Assistant, "done")));
+    }
+
+    /// A tool result with an image, restored from the view (the shape the
+    /// server publishes, and the shape of a real session): the image reaches
+    /// the transcript as its own entry, after the tool's, with the tool's
+    /// text before it. `sync` builds entries row by row; an image-only row
+    /// has empty text, and must not be dropped for that.
+    #[test]
+    fn a_restored_tool_result_keeps_its_image() {
+        let mut app = TuiApp::default();
+        let mut transcript = Transcript::default();
+        let view = |entries: Value, inbox: Value| json!({"entries": entries, "docs": {"pi.live": {}, "pi.inbox": inbox}});
+        let png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==";
+        let entries = json!([
+            {"id": 1, "kind": "pi.user", "model": [{"role": "user", "content": [{"type": "text", "text": "/read a.png"}]}]},
+            {"id": 2, "kind": "pi.tool-result", "model": [{"role": "toolResult", "toolName": "read", "toolCallId": null, "isError": false,
+                "content": [{"type": "text", "text": "Read image file [image/png]"}, {"type": "image", "data": png, "mimeType": "image/png"}]}]}
+        ]);
+        transcript.sync(&mut app, &view(entries, json!({"items": []})), 0);
+        let images: Vec<usize> = app
+            .entries
+            .iter()
+            .enumerate()
+            .filter(|(_, entry)| entry.image.is_some())
+            .map(|(index, _)| index)
+            .collect();
+        assert_eq!(
+            images.len(),
+            1,
+            "the image is one entry: {:?}",
+            app.entries
+                .iter()
+                .map(|e| (e.kind.clone(), e.text.clone()))
+                .collect::<Vec<_>>()
+        );
+        let at = images[0];
+        assert_eq!(app.entries[at].kind, TuiEntryKind::System);
+        assert!(
+            app.entries[at].text.is_empty(),
+            "the image says it; no bullet text"
+        );
+        // And it renders as the image alone: no bullet marker, no blank
+        // line of text before the image's rows.
+        let palette = noel_tui::ThemePalette::default();
+        let rendered = crate::preview_entry_with_images(
+            &app.entries[at],
+            at,
+            80,
+            &palette,
+            &crate::tui::PreviewState::default(),
+            crate::tui::ImageMode::Mosaic,
+        );
+        let first = rendered
+            .iter()
+            .find(|line| {
+                line.spans
+                    .iter()
+                    .any(|span| !span.content.trim().is_empty())
+            })
+            .expect("the image's rows");
+        assert!(
+            !first.spans.iter().any(|span| span.content.contains('●')),
+            "no bullet on an image-only entry: {rendered:?}"
+        );
+        // The image after its centering margin: nothing else is on the row.
+        let shown: String = first
+            .spans
+            .iter()
+            .map(|span| span.content.as_ref())
+            .collect();
+        assert_eq!(
+            shown.trim(),
+            "\u{2580}",
+            "the image is the first thing shown: {shown:?}"
+        );
+        assert_eq!(
+            app.entries[at - 1].kind,
+            TuiEntryKind::Tool,
+            "after the tool's own entry"
+        );
+        assert!(app.entries[at - 1].text.contains("Read image file"));
     }
 
     #[test]

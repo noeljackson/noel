@@ -1082,10 +1082,10 @@ wait_for "    89ABCDEFGHIJ"
 input_capture
 input_require "  > abcdefghijklmnopqrstuvwxyz01234567"
 input_require "    89ABCDEFGHIJ"
-wait_cursor "16,18" "wrapped input cursor did not follow the second row"
+wait_cursor "16,17" "wrapped input cursor did not follow the second row"
 tmux resize-window -t "${input_session}" -x 80 -y 20
 wait_for "  > abcdefghijklmnopqrstuvwxyz0123456789ABCDEFGHIJ"
-wait_cursor "50,18" "resized input did not shrink to one row"
+wait_cursor "50,17" "resized input did not shrink to one row"
 tmux send-keys -t "${input_session}" C-c
 wait_idle
 # tmux -p wraps the buffer in the bracketed-paste protocol; -r preserves LF.
@@ -1190,11 +1190,14 @@ modern_capture
 for marker in "reason-last" "output-first" "output-last" "done-oldest" "ctrl+t to collapse"; do modern_require "${marker}"; done
 # Resize with both task and queue panels visible. The hint describes rows
 # actually hidden by the shorter viewport, not only the collapsed limit.
+# Fifteen rows: the three-row editor strip (a padding row above and below
+# the draft) takes two more than a bare prompt row, so the frame grows by
+# the same two to keep five transcript rows under the queue hint.
 tmux send-keys -t "${modern_session}" C-o C-t
-tmux resize-window -t "${modern_session}" -x 72 -y 14
-wait_for "+6 more (3 pending, 3 done)"
+tmux resize-window -t "${modern_session}" -x 72 -y 15
+wait_for "+7 more (3 pending, 4 done)"
 modern_capture
-for marker in "Todo" "+6 more (3 pending, 3 done)" "● recall queued fixture" "  >"; do modern_require "${marker}"; done
+for marker in "Todo" "+7 more (3 pending, 4 done)" "● recall queued fixture" "  >"; do modern_require "${marker}"; done
 tmux resize-window -t "${modern_session}" -x 100 -y 40
 # A resize and a key that reach the TUI together can leave the key unread
 # until more input arrives, so Up is sent once the taller frame is drawn.
@@ -1218,6 +1221,7 @@ sleep 0.3
 "${repo_root}/scripts/e2e-transcript.sh"
 "${repo_root}/scripts/e2e-selection.sh"
 "${repo_root}/scripts/e2e-tool-output.sh"
+"${repo_root}/scripts/e2e-image.sh"
 "${repo_root}/scripts/e2e-queue.sh"
 "${repo_root}/scripts/e2e-models.sh"
 "${repo_root}/scripts/e2e-failover.sh"
